@@ -81,10 +81,11 @@ Base URL used by the frontends: `http://localhost:5000/api/v1`.
 **Goal:** a solid base so every later phase is fast and consistent.
 
 **Tasks**
-- Env validation (`config/env.ts`): `DATABASE_URL`, `JWT_*`, `CLOUDINARY_*`, `CORS_ORIGINS` (website `:3000`, admin `:3001`), `APP_URL`.
-- CORS for both frontends; `helmet`; request id + `logger`; global rate limit on `/auth`.
-- Standard `AuditLog` **utility** (function only — table comes in phase 2) and a `requireRole` shortcut for `ADMIN`.
-- Upload pipeline: `multer` memory → Cloudinary (`utils/imageUpload.ts`); allow images + PDF for documents; size limits.
+- Env validation (`config/env.ts`): extend the existing checks with `CORS_ORIGINS` (comma-separated list: website `:3000`, admin `:3001` — today there is a single `CORS_ORIGIN`, so the admin app is blocked) and `APP_URL`.
+- Replace the hand-written CORS block with a whitelist (`cors` package); add `helmet`; add request id + path to the request log; rate limit on `/auth` (`express-rate-limit`).
+- Add `ADMIN` to the `Role` enum (one tiny migration) so the seed can create the super admin. Admin sign-in, custom admin roles and permissions stay in Phase 1.
+- Standard `audit()` **helper** with a logger-backed implementation (the `AuditLog` table + real storage come in Phase 2) and a `requireRole` shortcut for `ADMIN`.
+- Upload pipeline: `utils/imageUpload.ts` only accepts jpg/png/webp today — add a document upload (PDF + images, Cloudinary `raw`/`auto`) with size and type limits, because verification documents (Phase 4) need PDFs.
 - Seed script `prisma/seed.ts`: 1 super admin, 1 support admin, 10 customers, 5 providers (idempotent).
 - Test harness with `node --test` + a test database; helper to create users per role and get tokens.
 - `README`: how to run, migrate, seed.
@@ -414,8 +415,8 @@ Base URL used by the frontends: `http://localhost:5000/api/v1`.
 
 | Phase | Backend done | Frontend switched | Tested |
 |---|---|---|---|
-| 0 Foundation | ☐ | — | ☐ |
-| 1 Auth, accounts & roles | ☐ | ☐ | ☐ |
+| 0 Foundation | ☑ | — | ☑ (20 tests, incl. DB tests) |
+| 1 Auth, accounts & roles | ☑ | ☑ (behind flags — see README) | ☑ (39 tests, incl. DB tests) |
 | 2 Settings & audit logs | ☐ | ☐ | ☐ |
 | 3 Categories | ☐ | ☐ | ☐ |
 | 4 Business & verification | ☐ | ☐ | ☐ |

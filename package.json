@@ -4,16 +4,20 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --import tsx --import ./tests/setup.ts --test tests/*.test.ts",
     "build": "npm run db:generate && tsc",
     "start": "node dist/server.js",
     "predev": "npm run db:generate",
     "dev": "tsx watch src/server.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "db:generate": "prisma generate --config prisma7.config.ts",
     "db:validate": "prisma validate --config prisma7.config.ts",
     "db:migrate": "prisma migrate dev --config prisma7.config.ts",
-    "db:deploy": "prisma migrate deploy --config prisma7.config.ts"
+    "db:deploy": "prisma migrate deploy --config prisma7.config.ts",
+    "db:seed": "tsx prisma/seed.ts",
+    "testdb:up": "docker compose -f docker-compose.test.yml up -d --wait",
+    "testdb:down": "docker compose -f docker-compose.test.yml down -v",
+    "test:db": "TEST_DATABASE_URL=postgresql://test:test@127.0.0.1:5544/servicehub_test sh -c 'DATABASE_URL=$TEST_DATABASE_URL prisma migrate deploy --config prisma7.config.ts && npm test'"
   },
   "keywords": [],
   "author": "",
@@ -27,8 +31,11 @@
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
+    "cors": "^2.8.6",
     "dotenv": "^18.0.4",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
     "pg": "^8.23.0",
@@ -36,6 +43,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/multer": "^2.2.0",

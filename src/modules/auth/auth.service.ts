@@ -1,212 +1,128 @@
 import bcrypt from "bcryptjs";
-import { prisma } from "../../config/prisma.js";
-import AppError from "../../errors/AppError.js";
 import jwt from "jsonwebtoken";
+import { prisma } from "../../config/prisma.js";
 import { env } from "../../config/env.js";
-import { randomUUID } from "crypto";
-import type { SignupDto, SigninDto, RefreshTokenDto } from "./auth.validation.js";
+import AppError from "../../errors/AppError.js";
+import { logger } from "../../utils/logger.js";
+import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto } from "./auth.validation.js";
+import {
+  assertAccountUsable, createResetToken, findValidResetToken, issueTokens, resetLink, revokeAllSessions, toAccountDto,
+} from "./auth.helpers.js";
 
-// manually লেখা interface সরানো হয়েছে — Zod-inferred DTO type ব্যবহার করা হচ্ছে
-// এতে schema ও service সবসময় sync থাকে
+const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
-const signup = async (payload: SignupDto) => {
-  const { name, email, password, role = "CUSTOMER" } = payload;
-
-  // 1. Check existing account
-  const existingAccount = await prisma.account.findUnique({
-    where: {
-      email: email,
-    },
+const findByEmail = (email: string) =>
+  prisma.account.findFirst({
+    where: { email: { equals: normalizeEmail(email), mode: "insensitive" } },
+    include: { adminRole: true },
   });
 
-  if (existingAccount) {
-    throw new AppError("An account alrady exists with this email", 409);
+const signup = async (payload: SignupDto) => {
+  const { name, password, role = "CUSTOMER" } = payload;
+  const email = normalizeEmail(payload.email);
+
+  if (await findByEmail(email)) {
+    throw new AppError("An account already exists with this email", 409);
   }
 
-  // 2.Hash password
-  const hashedPassword = await bcrypt.hash(password, 12);
-
-  // 3. Create Account
   const account = await prisma.account.create({
-    data: {
-      name,
-      email,
-      password: hashedPassword,
-      role,
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      createdAt: true,
-      updateAt: true,
-    },
+    data: { name, email, password: await bcrypt.hash(password, 12), role },
+    select: { id: true, name: true, email: true, role: true, createdAt: true, updateAt: true },
   });
 
   return account;
 };
 
-const signin = async ({ email, password }: SigninDto) => {
-  // 1. Check existing account
-  const account = await prisma.account.findUnique({
-    where: {
-      email: email,
-    },
-  });
-
-  if (!account) {
+/** Shared by customer/provider and admin sign-in; `audience` keeps the two apps separate. */
+const authenticate = async ({ email, password }: SigninDto, audience: "public" | "admin") => {
+  const account = await findByEmail(email);
+  // Same message for unknown email / wrong password so accounts cannot be enumerated.
+  if (!account || !(await bcrypt.compare(password, account.password))) {
     throw new AppError("Invalid credentials", 401);
   }
 
-  // 2.varify password
-  const isPasswordValid = await bcrypt.compare(password, account.password);
-
-  if (!isPasswordValid) {
-    throw new AppError("Invalid credentials", 401);
+  if (audience === "admin" && account.role !== "ADMIN") throw new AppError("Invalid credentials", 401);
+  if (audience === "public" && account.role === "ADMIN") {
+    throw new AppError("Administrators must sign in through the admin console", 403);
   }
 
-  const sessionId = randomUUID();
+  assertAccountUsable(account);
 
-  // 3.Payload for access-token
-  const accessTokenPayload = {
-    id: account.id,
-    email: account.email,
-    role: account.role,
-  };
-
-  // 4. Generate access-token
-  const accessToken = jwt.sign(accessTokenPayload, env.jwt.accessSecret, {
-    expiresIn: env.jwt.accessExpiresIn as jwt.SignOptions["expiresIn"],
-  });
-
-  //   5.Payload for refresh-token
-  const refreshTokenPayload = {
-    id: account.id,
-    sessionId,
-  };
-
-  // 6. Generate refresh-token
-  const refreshToken = jwt.sign(refreshTokenPayload, env.jwt.refreshSecret, {
-    expiresIn: env.jwt.refreshExpiresIn as jwt.SignOptions["expiresIn"],
-  });
-
-  const tokenHash = await bcrypt.hash(refreshToken, 10);
-
-  const decodedRefreshToken = jwt.decode(refreshToken) as {
-    exp: number;
-  };
-
-  const expiresAt = new Date(decodedRefreshToken.exp * 1000);
-
-  await prisma.refreshSession.create({
-    data: {
-      id: sessionId,
-      accountId: account.id,
-      tokenHash,
-      expiresAt,
-    },
-  });
-  // 7. Return access-token and account info
-  return {
-    accessToken,
-    refreshToken,
-    account: {
-      id: account.id,
-      name: account.name,
-      email: account.email,
-      role: account.role,
-    },
-  };
+  await prisma.account.update({ where: { id: account.id }, data: { lastActiveAt: new Date() } });
+  const tokens = await issueTokens(account);
+  return { ...tokens, account: toAccountDto(account) };
 };
 
+const signin = (dto: SigninDto) => authenticate(dto, "public");
+const adminSignin = (dto: SigninDto) => authenticate(dto, "admin");
+
 const refreshAccessToken = async (refreshToken: RefreshTokenDto["refreshToken"]) => {
-  // 1.Verify refresh token
-  const decoded = jwt.verify(refreshToken, env.jwt.refreshSecret) as {
-    id: string;
-    sessionId: string;
-  };
+  const decoded = jwt.verify(refreshToken, env.jwt.refreshSecret) as { id: string; sessionId: string };
 
-  // 2. Find refresh session
-  const session = await prisma.refreshSession.findUnique({
-    where: {
-      id: decoded.sessionId,
-    },
-    include: {
-      account: true,
-    },
-  });
+  const session = await prisma.refreshSession.findUnique({ where: { id: decoded.sessionId }, include: { account: true } });
+  if (!session) throw new AppError("Invalid refresh session", 401);
+  if (session.revokedAt) throw new AppError("Refresh session has been revoked", 401);
+  if (session.expiresAt < new Date()) throw new AppError("Refresh session has expired", 401);
+  if (!(await bcrypt.compare(refreshToken, session.tokenHash))) throw new AppError("Invalid refresh token", 401);
 
-  if (!session) {
-    throw new AppError("Invalid refresh session", 401);
-  }
+  // A suspended / deactivated / deleted account can no longer extend its session.
+  assertAccountUsable(session.account);
 
-  if (session.revokedAt) {
-    throw new AppError("Refresh session has been revoked", 401)
-  }
-
-  if (session.expiresAt < new Date()) {
-    throw new AppError("Refresh session has expired", 401);
-  }
-
-  const isTokenValid = await bcrypt.compare(refreshToken, session.tokenHash);
-
-  if (!isTokenValid) {
-    throw new AppError("Invalid refresh token", 401);
-  }
-
-  const accessTokenPayload = {
-    id: session.account.id,
-    email: session.account.email,
-    role: session.account.role,
-  };
-
-  const accessToken = jwt.sign(accessTokenPayload, env.jwt.accessSecret, {
-    expiresIn: env.jwt.accessExpiresIn as jwt.SignOptions["expiresIn"],
-  });
-
-  return {
-    accessToken,
-  };
+  const accessToken = jwt.sign(
+    { id: session.account.id, email: session.account.email, role: session.account.role },
+    env.jwt.accessSecret,
+    { expiresIn: env.jwt.accessExpiresIn as jwt.SignOptions["expiresIn"] },
+  );
+  return { accessToken };
 };
 
 const logout = async (refreshToken: RefreshTokenDto["refreshToken"]) => {
-  // 1. Verify refresh token
-  const decoded = jwt.verify(
-    refreshToken,
-    env.jwt.refreshSecret,
-  ) as {
-    id: string;
-    sessionId: string;
-  };
-
-  // 2. Find the refresh session
-  const session = await prisma.refreshSession.findUnique({
-    where: {
-      id: decoded.sessionId,
-    },
-  });
-
-  if (!session) {
-    throw new AppError("Invalid refresh session", 401);
-  }
-
-  // 3. Revoke this session
-  await prisma.refreshSession.update({
-    where: {
-      id: session.id,
-    },
-    data: {
-      revokedAt: new Date(),
-    },
-  });
-
+  const decoded = jwt.verify(refreshToken, env.jwt.refreshSecret) as { id: string; sessionId: string };
+  const session = await prisma.refreshSession.findUnique({ where: { id: decoded.sessionId } });
+  if (!session) throw new AppError("Invalid refresh session", 401);
+  await prisma.refreshSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
   return null;
 };
 
-export const authService = {
-  signup,
-  signin,
-  refreshAccessToken,
-  logout
+/**
+ * Always answers the same way (no account enumeration). Until an e-mail provider is wired in (Phase 9)
+ * the link is written to the server log in development, and also returned by the API in development/test.
+ */
+const forgotPassword = async ({ email }: ForgotPasswordDto) => {
+  const account = await findByEmail(email);
+  let devToken: string | undefined;
+
+  if (account && !account.deletedAt && account.status !== "SUSPENDED") {
+    const token = await createResetToken(account.id, 60);
+    if (env.nodeEnv !== "production") {
+      devToken = token;
+      logger.info("Password reset link generated (development only)", { accountId: account.id, link: resetLink(token) });
+    }
+    // Phase 9: send `resetLink(token)` by e-mail here.
+  }
+
+  return env.nodeEnv === "production" ? null : { devResetToken: devToken ?? null };
 };
+
+const resetPassword = async ({ token, password }: ResetPasswordDto) => {
+  const record = await findValidResetToken(token);
+  if (!record) throw new AppError("This reset link is invalid or has expired", 400);
+  if (record.account.deletedAt || record.account.status === "SUSPENDED") throw new AppError("This reset link is invalid or has expired", 400);
+
+  await prisma.$transaction([
+    prisma.account.update({
+      where: { id: record.accountId },
+      data: {
+        password: await bcrypt.hash(password, 12),
+        // finishing an invitation activates the account; other statuses stay as they are
+        ...(record.account.status === "INVITED" ? { status: "ACTIVE", emailVerifiedAt: new Date() } : {}),
+      },
+    }),
+    prisma.passwordResetToken.update({ where: { id: record.id }, data: { usedAt: new Date() } }),
+    prisma.passwordResetToken.updateMany({ where: { accountId: record.accountId, usedAt: null }, data: { usedAt: new Date() } }),
+  ]);
+  await revokeAllSessions(record.accountId);
+  return null;
+};
+
+export const authService = { signup, signin, adminSignin, refreshAccessToken, logout, forgotPassword, resetPassword };

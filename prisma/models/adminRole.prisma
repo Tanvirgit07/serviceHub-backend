@@ -1,0 +1,11 @@
+model AdminRole {
+  id          String    @id @default(uuid())
+  key         String    @unique
+  name        String    @unique
+  description String    @default("")
+  system      Boolean   @default(false)
+  permissions Json
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  accounts    Account[]
+}

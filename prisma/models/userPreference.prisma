@@ -1,0 +1,8 @@
+model UserPreference {
+  id            String   @id @default(uuid())
+  accountId     String   @unique
+  notifications Json
+  privacy       Json
+  updatedAt     DateTime @updatedAt
+  account       Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+}

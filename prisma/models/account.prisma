@@ -1,18 +1,41 @@
 model Account {
-  id              String           @id @default(uuid())
-  name            String
-  email           String           @unique
-  password        String
-  role            Role             @default(CUSTOMER)
-  createdAt       DateTime         @default(now())
-  updateAt        DateTime         @updatedAt
-  businessProfile BusinessProfile?
-  customerOrders  Order[]          @relation("CustomerOrders")
-  refreshSessions RefreshSession[]
-  services        Service[]
+  id               String                @id @default(uuid())
+  name             String
+  email            String                @unique
+  password         String
+  role             Role                  @default(CUSTOMER)
+  phone            String?
+  avatarUrl        String?
+  status           AccountStatus         @default(ACTIVE)
+  twoFactorEnabled Boolean               @default(false)
+  emailVerifiedAt  DateTime?
+  lastActiveAt     DateTime?
+  deletedAt        DateTime?
+  adminRoleId      String?
+  createdAt        DateTime              @default(now())
+  updateAt         DateTime              @updatedAt
+  adminRole        AdminRole?            @relation(fields: [adminRoleId], references: [id])
+  businessProfile  BusinessProfile?
+  customerOrders   Order[]               @relation("CustomerOrders")
+  refreshSessions  RefreshSession[]
+  services         Service[]
+  addresses        Address[]
+  preferences      UserPreference?
+  passwordResets   PasswordResetToken[]
+
+  @@index([role, status])
+  @@index([adminRoleId])
 }
 
 enum Role {
   CUSTOMER
   PROVIDER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  INVITED
 }

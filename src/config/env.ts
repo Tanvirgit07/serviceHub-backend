@@ -57,15 +57,46 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
     refreshExpiresIn,
   };
 
-  // CORS — defaults to localhost for local development
-  const corsOrigin = source.CORS_ORIGIN?.trim() ?? "http://localhost:3000";
+  // CORS — comma-separated whitelist (website :3000 + admin dashboard :3001 by default).
+  // CORS_ORIGIN (single value) is still read for backward compatibility.
+  const corsOrigins = (source.CORS_ORIGINS ?? source.CORS_ORIGIN ?? "http://localhost:3000,http://localhost:3001")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (corsOrigins.length === 0) throw new Error("CORS_ORIGINS must contain at least one origin");
+  if (nodeEnv === "production" && corsOrigins.includes("*")) {
+    throw new Error("CORS_ORIGINS must not contain * in production");
+  }
+
+  // Public URL of the website (used in emails / password-reset links later)
+  const appUrl = (source.APP_URL?.trim() || "http://localhost:3000").replace(/\/+$/, "");
+
+  // Rate limiting for /auth (per IP)
+  const toPositiveInt = (value: string | undefined, fallback: number, name: string) => {
+    if (value === undefined || value.trim() === "") return fallback;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`${name} must be a positive integer`);
+    return n;
+  };
+  const rateLimit = {
+    windowMs: toPositiveInt(source.AUTH_RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000, "AUTH_RATE_LIMIT_WINDOW_MS"),
+    authMax: toPositiveInt(source.AUTH_RATE_LIMIT_MAX, 30, "AUTH_RATE_LIMIT_MAX"),
+  };
+
+  // Set TRUST_PROXY=1 when the API runs behind a reverse proxy / load balancer
+  const trustProxyText = source.TRUST_PROXY?.trim();
+  const trustProxy = trustProxyText ? Number(trustProxyText) : 0;
+  if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error("TRUST_PROXY must be 0 or a positive integer");
 
   return {
     port,
     nodeEnv,
     databaseUrl,
     cloudinary: cloud,
-    corsOrigin,
+    corsOrigins,
+    appUrl,
+    rateLimit,
+    trustProxy,
     jwt,
   };
 };

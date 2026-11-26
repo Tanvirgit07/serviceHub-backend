@@ -34,14 +34,37 @@ const refreshTokenSchema = z.object({
   }),
 });
 
+// Policy used for every NEW password (reset, change, invited staff): 8+ chars with a letter and a digit.
+export const strongPassword = z
+  .string({ error: "Password is required" })
+  .min(8, "Password must be at least 8 characters")
+  .max(128, "Password is too long")
+  .regex(/[A-Za-z]/, "Password must contain a letter")
+  .regex(/\d/, "Password must contain a number");
+
+const forgotPasswordSchema = z.object({
+  body: z.object({ email: z.string({ error: "Email is required" }).email("Invalid email address") }),
+});
+
+const resetPasswordSchema = z.object({
+  body: z.object({
+    token: z.string({ error: "Reset token is required" }).min(20, "Invalid reset token").max(200),
+    password: strongPassword,
+  }),
+});
+
 // DTO types — inferred directly from Zod schemas
 // Schema পরিবর্তন হলে এই types automatically update হয়
 export type SignupDto       = z.infer<typeof signupSchema>["body"];
 export type SigninDto       = z.infer<typeof signinSchema>["body"];
 export type RefreshTokenDto = z.infer<typeof refreshTokenSchema>["body"];
+export type ForgotPasswordDto = z.infer<typeof forgotPasswordSchema>["body"];
+export type ResetPasswordDto = z.infer<typeof resetPasswordSchema>["body"];
 
 export const authValidation = {
   signupSchema,
   signinSchema,
   refreshTokenSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 };

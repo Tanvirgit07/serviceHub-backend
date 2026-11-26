@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import AppError from "../errors/AppError.js";
 import { env } from "../config/env.js";
+import type { Role } from "../generated/prisma/enums.js";
 
 const authMiddleware = (
   req: Request,
@@ -30,7 +31,7 @@ const authMiddleware = (
     ) as {
       id: string;
       email: string;
-      role: "CUSTOMER" | "PROVIDER";
+      role: Role;
     };
 
     // 4. Attach authenticated user to request

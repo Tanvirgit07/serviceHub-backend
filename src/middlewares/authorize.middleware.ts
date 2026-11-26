@@ -18,3 +18,6 @@ const authorize = (...allowedRoles: Role[]) => {
 };
 
 export default authorize;
+
+/** Shortcut for admin-only endpoints: `router.use(authMiddleware, requireAdmin)`. */
+export const requireAdmin = authorize("ADMIN");

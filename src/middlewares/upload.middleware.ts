@@ -30,3 +30,27 @@ const upload = multer({
 });
 
 export default upload;
+
+/**
+ * Verification documents (trade licence, NID, TIN …): PDF or image, up to 8 MB each.
+ * Use as `documentUpload.single("file")` / `.array("files", 5)`.
+ */
+const documentMimeTypes = new Set([...allowedMimeTypes, "application/pdf"]);
+
+export const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 8 * 1024 * 1024,
+    files: 5,
+    fields: 20,
+    fieldSize: 64 * 1024,
+    parts: 25,
+  },
+  fileFilter: (_req, file, callback) => {
+    if (!documentMimeTypes.has(file.mimetype)) {
+      return callback(new AppError("Only PDF, JPEG, PNG and WebP files are allowed", 400));
+    }
+    callback(null, true);
+  },
+});
+

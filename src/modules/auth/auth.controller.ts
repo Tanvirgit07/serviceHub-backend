@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import catchAsync from "../../utils/catchAsync.js";
 import { authService } from "./auth.service.js";
 import sendResponse from "../../utils/sendResponse.js";
-import type { SignupDto, SigninDto, RefreshTokenDto } from "./auth.validation.js";
+import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto } from "./auth.validation.js";
 
 const signup = catchAsync(async (req: Request, res: Response) => {
     // validateRequest middleware-এর পর req.body হলো Zod-parsed SignupDto
@@ -23,6 +23,21 @@ const signin = catchAsync(async (req: Request, res: Response) => {
         message : "Signin successfuly!",
         data: result
     })
+})
+
+const adminSignin = catchAsync(async (req: Request, res: Response) => {
+    const result = await authService.adminSignin(req.body as SigninDto);
+    sendResponse(res, { statusCode: 200, message: "Signin successfully!", data: result });
+})
+
+const forgotPassword = catchAsync(async (req: Request, res: Response) => {
+    const data = await authService.forgotPassword(req.body as ForgotPasswordDto);
+    sendResponse(res, { statusCode: 200, message: "If an account exists for this email, a reset link has been sent.", data: data ?? undefined });
+})
+
+const resetPassword = catchAsync(async (req: Request, res: Response) => {
+    await authService.resetPassword(req.body as ResetPasswordDto);
+    sendResponse(res, { statusCode: 200, message: "Password updated. You can now sign in." });
 })
 
 const refreshAccessToken = catchAsync(
@@ -57,6 +72,9 @@ const logout = catchAsync(
 export const authController = {
     signup,
     signin,
+    adminSignin,
+    forgotPassword,
+    resetPassword,
     refreshAccessToken,
     logout
 }

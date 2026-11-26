@@ -8,6 +8,40 @@ Business module ও database model ইচ্ছাকৃতভাবে খা�
 
 📖 **[সম্পূর্ণ ব্যবহার নির্দেশিকা — setup, commands, reusable helpers ও feature examples](docs/backend-guide.bn.md)**
 
+## Phase 0 — ভিত্তি (CORS, নিরাপত্তা, seed, টেস্ট)
+
+| কাজ | কমান্ড / ফাইল |
+|---|---|
+| ডাটাবেস মাইগ্রেশন (এর মধ্যে `ADMIN` রোল) | `npm run db:migrate` (dev) · `npm run db:deploy` (production) |
+| Seed: ১ অ্যাডমিন + ১০ কাস্টমার + ৫ প্রোভাইডার (বারবার চালালেও ডুপ্লিকেট হয় না) | `npm run db:seed` — অ্যাডমিন: `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (dev ডিফল্ট `admin@servicehub.com` / `Admin@12345`; production-এ পাসওয়ার্ড বাধ্যতামূলক) |
+| ডাটাবেস ছাড়া টেস্ট (CORS, helmet, request id, RBAC, rate limit, env) | `npm test` |
+| ডাটাবেসসহ সব টেস্ট (আলাদা ডকার Postgres, আসল ডেটা ছোঁয়া হয় না) | `npm run testdb:up` → `npm run test:db` → `npm run testdb:down` |
+| টাইপ-চেক (src + tests + seed) | `npm run typecheck` |
+
+- **CORS:** `CORS_ORIGINS` (কমা দিয়ে আলাদা, ডিফল্ট `:3000` ও `:3001`)। তালিকার বাইরের origin ব্রাউজার থেকে ব্লক।
+- **নিরাপত্তা:** `helmet`, `/auth/*`-এ rate limit, JSON বডি সর্বোচ্চ 1 MB, production-এ ভেতরের error dump বন্ধ।
+- **প্রতি রিকোয়েস্টে `X-Request-Id`** (response header ও লগ দুটোতেই)।
+- **নতুন helper:** `requireAdmin` (`middlewares/authorize.middleware.ts`), `audit()` (`utils/audit.ts`, Phase 2-এ টেবিলে লিখবে), `uploadDocument` + `documentUpload` (PDF/ছবি)।
+- **টেস্টে আসল ডাটাবেস সুরক্ষিত:** `tests/setup.ts` সবসময় `DATABASE_URL` বদলে `TEST_DATABASE_URL` (বা একটা dummy URL) বসায়।
+
+## Phase 1 — Auth, accounts & roles
+
+| বিষয় | বিবরণ |
+|---|---|
+| নতুন migration | `npm run db:migrate` (dev) — `Account` কলাম, `AdminRole`, `Address`, `PasswordResetToken`, `UserPreference` |
+| Seed | `npm run db:seed` — ৫টা বিল্ট-ইন রোল, `admin@servicehub.com` (Super Admin) ও `support@servicehub.com` (Support); dev পাসওয়ার্ড `Admin@12345` / `Support@12345` |
+| Admin sign-in | `POST /auth/admin/signin` (শুধু ADMIN) · সাধারণ `/auth/signin` অ্যাডমিনকে ৪০৩ দেয় |
+| পাসওয়ার্ড রিসেট | `POST /auth/forgot-password` → `POST /auth/reset-password`। ইমেইল সার্ভিস Phase 9-এ; dev/test-এ লিংক লগে আসে ও `devResetToken` হিসেবে ফেরত যায় |
+| নিজের অ্যাকাউন্ট | `GET/PATCH /me` · `PATCH /me/password` · `POST /me/avatar` · `/me/addresses` · `/me/preferences` |
+| অ্যাডমিন | `/admin/customers` (+ `export`, `bulk-status`) · `/admin/providers` · `/admin/staff` (+ `resend-invite`) · `/admin/roles` |
+| RBAC | `requirePermission(module, action)` — পারমিশন প্রতি রিকোয়েস্টে ডাটাবেস থেকে পড়া হয়, তাই রোল বদল সাথে সাথে কার্যকর; Super Admin সব পায় |
+| সাসপেন্ড | সাসপেন্ড/নিষ্ক্রিয়/ডিলিট করলে সব refresh session বাতিল, আর চালু access token-ও `blockInactiveAccounts` মিডলওয়্যারে সাথে সাথে বন্ধ |
+| সুরক্ষা | নিজেকে বদলানো যায় না · শেষ সক্রিয় Super Admin রক্ষিত · বিল্ট-ইন রোল মোছা/নাম বদল যায় না · রোল-বর্ণনা ও কারণ লেখা সংরক্ষণের আগে স্যানিটাইজ |
+
+**ফ্রন্টএন্ড সুইচ** (প্রতিটার ডিফল্ট বন্ধ = ডামি ডেটা):
+- অ্যাডমিন অ্যাপ: `NEXT_PUBLIC_ADMIN_BACKEND_AUTH=true` (আসল সাইন-ইন), `NEXT_PUBLIC_ADMIN_BACKEND_USERS=true` (Customers, Providers, Staff, Roles) — দেখুন `serviceHub-dashboard/.env.example`
+- ওয়েবসাইট: `NEXT_PUBLIC_USE_BACKEND_ACCOUNT=true` (Profile, Addresses, Settings, forgot/reset password)
+
 ## দ্রুত শুরু
 
 আগে PostgreSQL চালু করে নিজের development database তৈরি করো। বিস্তারিত ধাপ guide-এ আছে। Repository clone করার পরে `backend/` থেকে:

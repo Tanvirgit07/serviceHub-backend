@@ -5,10 +5,11 @@ import multer from "multer";
 import { Prisma } from "../generated/prisma/client.js";
 import AppError from "../errors/AppError.js";
 import { ZodError } from "zod";
+import { env } from "../config/env.js";
 
 const errorMiddleware: ErrorRequestHandler = (
   err,
-  _req,
+  req,
   res,
   next,
 ) => {
@@ -91,8 +92,12 @@ const errorMiddleware: ErrorRequestHandler = (
   }
 
   if (statusCode >= 500) {
-  console.error("🔴 PRISMA REAL ERROR:", err);
-    logger.error("Unhandled request error", { errorType: err instanceof Error ? err.name : "UnknownError" });
+    // The full error object (stack, query details) is only printed outside production.
+    if (env.nodeEnv !== "production") console.error("Unhandled request error:", err);
+    logger.error("Unhandled request error", {
+      requestId: req.id,
+      errorType: err instanceof Error ? err.name : "UnknownError",
+    });
   }
 
   sendResponse(res, {
