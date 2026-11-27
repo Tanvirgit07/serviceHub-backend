@@ -1,3 +1,8 @@
+enum BusinessType {
+  INDIVIDUAL
+  COMPANY
+}
+
 enum BusinessStatus {
   PENDING
   VERIFIED
@@ -7,11 +12,14 @@ enum BusinessStatus {
 
 model BusinessProfile {
   id                 String              @id @default(uuid())
+  businessType       BusinessType        @default(INDIVIDUAL)
   businessName       String
   /// sanitized HTML (rich-text editor)
   description        String?
   phone              String
   address            String
+  nidNumber          String?
+  tradeLicenseNumber String?
   accountId          String              @unique
   categoryId         String?
   city               String?

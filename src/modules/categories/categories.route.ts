@@ -37,6 +37,7 @@ adminCategoryRequestsRouter.patch("/:id", requirePermission("Services", "approve
 export const providerCategoriesRouter = Router();
 providerCategoriesRouter.use(authMiddleware, authorize("PROVIDER"));
 providerCategoriesRouter.get("/", c.providerList);
+providerCategoriesRouter.post("/image", upload.single("image"), c.uploadImage);
 providerCategoriesRouter.patch("/:id/toggle", validateRequest(v.toggleSchema), c.providerToggle);
 
 /** /provider/category-requests */

@@ -26,18 +26,22 @@ model Category {
   subCategories   SubCategory[]
   services        Service[]
   providerPrefs   ProviderCategory[]
-  requests        CategoryRequest[]
-  commissionRules CommissionRule[]
+  requests            CategoryRequest[]
+  subCategoryRequests CategoryRequest[]  @relation("SubCategoryRequests")
+  commissionRules     CommissionRule[]
   businesses      BusinessProfile[]
 
   @@index([status, sortOrder])
 }
 
 model SubCategory {
-  id         String    @id @default(uuid())
-  categoryId String
-  name       String
-  sortOrder  Int       @default(0)
+  id          String    @id @default(uuid())
+  categoryId  String
+  name        String
+  description String    @default("")
+  icon        String?
+  image       String?
+  sortOrder   Int       @default(0)
   createdAt  DateTime  @default(now())
   category   Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   services   Service[]
@@ -45,22 +49,33 @@ model SubCategory {
   @@unique([categoryId, name])
 }
 
-/// A provider asks the admin to add a category that does not exist yet.
+/// A provider asks the admin to add a category (with optional image & service types) or a new service type under an existing category.
 model CategoryRequest {
-  id         String                @id @default(uuid())
-  providerId String
-  name       String
+  id                     String                @id @default(uuid())
+  providerId             String
+  name                   String
   /// sanitized HTML
-  reason     String                @default("")
-  status     CategoryRequestStatus @default(PENDING)
-  reviewedBy String?
-  reviewNote String?
+  reason                 String                @default("")
+  /// optional cover image URL when requesting a new category
+  image                  String?
+  /// optional icon key when requesting a single service type
+  icon                   String?
+  /// when set, this is a request for a new SubCategory (Service Type) under `targetCategoryId`
+  targetCategoryId       String?
+  /// optional sub-category names suggested when requesting a brand-new category
+  suggestedSubCategories String[]              @default([])
+  /// structured [{ name, icon? }] suggested when requesting a brand-new category
+  suggestedItems         Json?
+  status                 CategoryRequestStatus @default(PENDING)
+  reviewedBy             String?
+  reviewNote             String?
   /// set when an approved request created (or matched) a real category
-  categoryId String?
-  createdAt  DateTime              @default(now())
-  reviewedAt DateTime?
-  provider   Account               @relation(fields: [providerId], references: [id])
-  category   Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  categoryId             String?
+  createdAt              DateTime              @default(now())
+  reviewedAt             DateTime?
+  provider               Account               @relation(fields: [providerId], references: [id])
+  category               Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  targetCategory         Category?             @relation("SubCategoryRequests", fields: [targetCategoryId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([providerId, createdAt])

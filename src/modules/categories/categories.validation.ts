@@ -28,6 +28,10 @@ export const requestListQuery = z.object({
 }).strict();
 export type RequestListQuery = z.infer<typeof requestListQuery>;
 
+const subIcon = z.string().trim().min(1).max(40).nullish();
+const subDesc = z.string().trim().max(500).default("");
+const subItem = z.object({ name, description: subDesc, icon: subIcon, image: imageUrl.nullish() }).strict();
+
 const createSchema = z.object({
   body: z.object({
     name, slug: slug.optional(),
@@ -35,7 +39,7 @@ const createSchema = z.object({
     image: imageUrl.nullish(),
     status: z.enum(["ACTIVE", "INACTIVE"]).default("ACTIVE"),
     commissionRate: rate.nullish(),
-    subCategories: z.array(name).max(30).default([]),
+    subCategories: z.array(z.union([name, subItem])).max(30).default([]),
   }).strict(),
 });
 
@@ -57,10 +61,20 @@ const statusSchema = z.object({
 const reorderSchema = z.object({ body: z.object({ ids: z.array(uuid).min(1).max(200) }).strict() });
 
 const subParams = z.object({ params: z.object({ id: uuid, subId: uuid }) });
-const subCreate = z.object({ params: idParam.shape.params, body: z.object({ name }).strict() });
-const subUpdate = z.object({ params: subParams.shape.params, body: z.object({ name }).strict() });
+const subCreate = z.object({ params: idParam.shape.params, body: z.object({ name, description: subDesc, icon: subIcon, image: imageUrl.nullish() }).strict() });
+const subUpdate = z.object({ params: subParams.shape.params, body: z.object({ name, description: subDesc.optional(), icon: subIcon, image: imageUrl.nullish() }).strict() });
 
-const requestCreate = z.object({ body: z.object({ name, reason: html(2000).default("") }).strict() });
+const requestCreate = z.object({
+  body: z.object({
+    name,
+    reason: html(2000).default(""),
+    targetCategoryId: uuid.optional(),
+    image: imageUrl.nullish(),
+    icon: subIcon,
+    suggestedSubCategories: z.array(name).max(15).default([]),
+    suggestedItems: z.array(subItem).max(15).default([]),
+  }).strict(),
+});
 const requestReview = z.object({
   params: idParam.shape.params,
   body: z.object({

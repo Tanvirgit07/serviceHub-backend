@@ -16,7 +16,8 @@ const listInclude = {
 type ListRow = Prisma.BusinessProfileGetPayload<{ include: typeof listInclude }>;
 
 const toListDto = (b: ListRow) => ({
-  id: b.id, businessName: b.businessName, status: b.status, city: b.city, address: b.address, phone: b.phone, logoUrl: b.logoUrl,
+  id: b.id, businessType: b.businessType, businessName: b.businessName, status: b.status, city: b.city, address: b.address, phone: b.phone, logoUrl: b.logoUrl,
+  nidNumber: b.nidNumber, tradeLicenseNumber: b.tradeLicenseNumber,
   category: b.category, employees: b.employees, verifiedAt: b.verifiedAt, createdAt: b.createAt,
   owner: { id: b.account.id, name: b.account.name, email: b.account.email, phone: b.account.phone, avatarUrl: b.account.avatarUrl },
   servicesCount: b.account._count.services, documentsCount: b._count.documents, staffCount: b._count.staff,

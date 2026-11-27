@@ -39,7 +39,8 @@ export const toEventDto = (e: OwnerRow["events"][number]) => ({ id: e.id, title:
 
 /** Everything the provider may see about their own business (never the internal admin note). */
 export const toOwnerDto = (b: OwnerRow) => ({
-  id: b.id, businessName: b.businessName, description: b.description ?? "", phone: b.phone, address: b.address, city: b.city,
+  id: b.id, businessType: b.businessType, businessName: b.businessName, description: b.description ?? "", phone: b.phone, address: b.address, city: b.city,
+  nidNumber: b.nidNumber, tradeLicenseNumber: b.tradeLicenseNumber,
   category: b.category, employees: b.employees, experienceYears: b.experienceYears, logoUrl: b.logoUrl, coverUrl: b.coverUrl,
   serviceAreas: b.serviceAreas, isAcceptingOrders: b.isAcceptingOrders, status: b.status, verifiedAt: b.verifiedAt, staffCount: b._count.staff,
   documents: b.documents.map(toDocumentDto), history: b.events.map(toEventDto), createdAt: b.createAt, updatedAt: b.updateAt,
@@ -64,7 +65,10 @@ const assertCategory = async (categoryId: string | null | undefined) => {
 
 /* ---------------------------------- profile ---------------------------------- */
 type ProfileInput = Partial<{
-  businessName: string; description: string | null; phone: string; address: string; categoryId: string | null; city: string | null;
+  businessType: "INDIVIDUAL" | "COMPANY";
+  businessName: string; description: string | null; phone: string; address: string;
+  nidNumber: string | null; tradeLicenseNumber: string | null;
+  categoryId: string | null; city: string | null;
   employees: number | null; experienceYears: number | null; serviceAreas: string[]; isAcceptingOrders: boolean;
 }>;
 

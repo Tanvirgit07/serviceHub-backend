@@ -9,10 +9,13 @@ const email = z.string().trim().toLowerCase().email().max(120);
 
 /* ------------------------------ provider: profile ------------------------------ */
 export const profileBody = z.object({
+  businessType: z.enum(["INDIVIDUAL", "COMPANY"]).optional(),
   businessName: z.string().trim().min(2, "Business name must be at least 2 characters").max(100),
   description: html(8000).nullish(),
   phone,
   address: z.string().trim().min(3, "Enter the business address").max(250),
+  nidNumber: z.string().trim().min(5, "Enter a valid NID number").max(40).nullish(),
+  tradeLicenseNumber: z.string().trim().min(3, "Enter a valid trade license number").max(60).nullish(),
   categoryId: uuid.nullish(),
   city: z.string().trim().min(2).max(80).nullish(),
   employees: z.number().int().min(0).max(100000).nullish(),

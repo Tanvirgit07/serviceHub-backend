@@ -10,13 +10,17 @@ const include = {
   subCategories: { orderBy: [{ sortOrder: "asc" as const }, { name: "asc" as const }] },
   _count: { select: { services: { where: { deletedAt: null } } } },
 } satisfies Prisma.CategoryInclude;
+const publicInclude = {
+  subCategories: { orderBy: [{ sortOrder: "asc" as const }, { name: "asc" as const }] },
+  _count: { select: { services: { where: { deletedAt: null, status: "PUBLISHED" } } } },
+} satisfies Prisma.CategoryInclude;
 type CategoryRow = Prisma.CategoryGetPayload<{ include: typeof include }>;
 
 export const toCategoryDto = (c: CategoryRow) => ({
   id: c.id, name: c.name, slug: c.slug, description: c.description, image: c.image, status: c.status,
   commissionRate: c.commissionRate === null ? null : Number(c.commissionRate),
   sortOrder: c.sortOrder, servicesCount: c._count.services,
-  subCategories: c.subCategories.map((s) => ({ id: s.id, name: s.name })),
+  subCategories: c.subCategories.map((s) => ({ id: s.id, name: s.name, description: s.description, icon: s.icon, image: s.image })),
   createdAt: c.createdAt, updatedAt: c.updatedAt,
 });
 
@@ -58,10 +62,10 @@ const getRow = async (id: string) => {
 
 /* --------------------------------- public --------------------------------- */
 const listPublic = async () =>
-  (await prisma.category.findMany({ where: { status: "ACTIVE" }, include, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })).map(toCategoryDto);
+  (await prisma.category.findMany({ where: { status: "ACTIVE" }, include: publicInclude, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })).map(toCategoryDto);
 
 const getPublic = async (slug: string) => {
-  const c = await prisma.category.findFirst({ where: { slug, status: "ACTIVE" }, include });
+  const c = await prisma.category.findFirst({ where: { slug, status: "ACTIVE" }, include: publicInclude });
   if (!c) throw new AppError("Category not found", 404);
   return toCategoryDto(c);
 };
@@ -82,16 +86,30 @@ const list = async (q: CategoryListQuery) => {
 
 const get = async (id: string) => toCategoryDto(await getRow(id));
 
-interface CreateInput { name: string; slug?: string; description: string; image?: string | null; status: "ACTIVE" | "INACTIVE"; commissionRate?: number | null; subCategories: string[] }
+interface SubInput { name: string; description?: string; icon?: string | null; image?: string | null }
+interface CreateInput { name: string; slug?: string; description: string; image?: string | null; status: "ACTIVE" | "INACTIVE"; commissionRate?: number | null; subCategories: (string | SubInput)[] }
+const normalizeSubs = (items: (string | SubInput)[]): SubInput[] => {
+  const seen = new Set<string>();
+  const out: SubInput[] = [];
+  for (const raw of items) {
+    const item = typeof raw === "string"
+      ? { name: raw, description: "", icon: null, image: null }
+      : { name: raw.name, description: raw.description?.trim() ?? "", icon: raw.icon ?? null, image: raw.image ?? null };
+    const k = item.name.trim().toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ name: item.name.trim(), description: item.description, icon: item.icon, image: item.image });
+  }
+  return out;
+};
 const create = async (d: CreateInput) => {
   await assertNameFree(d.name);
-  const seen = new Set<string>();
-  const subs = d.subCategories.filter((s) => (seen.has(s.toLowerCase()) ? false : (seen.add(s.toLowerCase()), true))); // keep the first spelling
+  const subs = normalizeSubs(d.subCategories);
   const slug = await uniqueSlug(d.slug ?? slugify(d.name));
   const row = await prisma.category.create({
     data: {
       name: d.name, slug, description: d.description, image: d.image ?? null, status: d.status, commissionRate: d.commissionRate ?? null, sortOrder: await nextSort(),
-      subCategories: { create: subs.map((name, i) => ({ name, sortOrder: i })) },
+      subCategories: { create: subs.map((s, i) => ({ name: s.name, description: s.description ?? "", icon: s.icon ?? null, image: s.image ?? null, sortOrder: i })) },
     },
     include,
   });
@@ -167,14 +185,58 @@ const removeSub = async (categoryId: string, subId: string) => {
 };
 
 /* -------------------------------- requests -------------------------------- */
-const requestInclude = { provider: { select: { id: true, name: true, email: true } } } satisfies Prisma.CategoryRequestInclude;
+const requestInclude = {
+  provider: { select: { id: true, name: true, email: true } },
+  targetCategory: { select: { id: true, name: true } },
+} satisfies Prisma.CategoryRequestInclude;
 
-const createRequest = async (providerId: string, input: { name: string; reason: string }) => {
+const createRequest = async (
+  providerId: string,
+  input: {
+    name: string;
+    reason: string;
+    targetCategoryId?: string;
+    image?: string | null;
+    icon?: string | null;
+    suggestedSubCategories?: string[];
+    suggestedItems?: SubInput[];
+  },
+) => {
+  if (input.targetCategoryId) {
+    const target = await prisma.category.findFirst({ where: { id: input.targetCategoryId, status: "ACTIVE" }, select: { id: true, name: true } });
+    if (!target) throw new AppError("Category not found", 404);
+    const exists = await prisma.subCategory.findFirst({ where: { categoryId: target.id, name: { equals: input.name, mode: "insensitive" } }, select: { id: true } });
+    if (exists) throw new AppError(`This service type already exists under "${target.name}".`, 409);
+    const dup = await prisma.categoryRequest.findFirst({
+      where: { providerId, status: "PENDING", targetCategoryId: target.id, name: { equals: input.name, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (dup) throw new AppError("You already requested this service type. We will review it soon.", 409);
+    return prisma.categoryRequest.create({
+      data: { providerId, name: input.name, reason: input.reason, targetCategoryId: target.id, image: input.image ?? null, icon: input.icon ?? null },
+      include: requestInclude,
+    });
+  }
+
   const exists = await prisma.category.findFirst({ where: { name: { equals: input.name, mode: "insensitive" } }, select: { id: true } });
   if (exists) throw new AppError("This category already exists — you can use it right away.", 409);
-  const dup = await prisma.categoryRequest.findFirst({ where: { providerId, status: "PENDING", name: { equals: input.name, mode: "insensitive" } }, select: { id: true } });
+  const dup = await prisma.categoryRequest.findFirst({
+    where: { providerId, status: "PENDING", targetCategoryId: null, name: { equals: input.name, mode: "insensitive" } },
+    select: { id: true },
+  });
   if (dup) throw new AppError("You already requested this category. We will review it soon.", 409);
-  return prisma.categoryRequest.create({ data: { providerId, name: input.name, reason: input.reason }, include: requestInclude });
+  const items = normalizeSubs(input.suggestedItems?.length ? input.suggestedItems : (input.suggestedSubCategories ?? []));
+  return prisma.categoryRequest.create({
+    data: {
+      providerId,
+      name: input.name,
+      reason: input.reason,
+      image: input.image ?? null,
+      suggestedSubCategories: items.map((i) => i.name),
+      suggestedItems: items.length ? (items as unknown as Prisma.InputJsonValue) : undefined,
+    },
+    include: requestInclude,
+  });
 };
 
 const listMyRequests = (providerId: string) =>
@@ -201,6 +263,32 @@ const reviewRequest = async (id: string, reviewerId: string, input: { decision: 
   }
 
   const name = input.name ?? req.name;
+  // Sub-category (service type) request under an existing category
+  if (req.targetCategoryId) {
+    return prisma.$transaction(async (tx) => {
+      const target = await tx.category.findUnique({ where: { id: req.targetCategoryId! }, select: { id: true } });
+      if (!target) throw new AppError("Target category no longer exists", 404);
+      const existingSub = await tx.subCategory.findFirst({ where: { categoryId: target.id, name: { equals: name, mode: "insensitive" } } });
+      if (!existingSub) {
+        const max = (await tx.subCategory.aggregate({ where: { categoryId: target.id }, _max: { sortOrder: true } }))._max.sortOrder ?? -1;
+        const desc = (req.reason ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500);
+        await tx.subCategory.create({ data: { categoryId: target.id, name, description: desc, icon: req.icon ?? null, image: req.image ?? null, sortOrder: max + 1 } });
+      }
+      const category = await tx.category.findUniqueOrThrow({ where: { id: target.id }, include });
+      const row = await tx.categoryRequest.update({
+        where: { id }, include: requestInclude,
+        data: { status: "APPROVED", reviewedBy: reviewerId, reviewNote: input.note, reviewedAt: new Date(), categoryId: category.id },
+      });
+      return { request: row, category: toCategoryDto(category) };
+    });
+  }
+
+  const requestedSubs = normalizeSubs(
+    Array.isArray(req.suggestedItems) && req.suggestedItems.length
+      ? (req.suggestedItems as unknown as SubInput[])
+      : req.suggestedSubCategories,
+  );
+
   // Approving creates the real category (or links an identical one that appeared meanwhile) — atomically with the status change.
   return prisma.$transaction(async (tx) => {
     let category = await tx.category.findFirst({ where: { name: { equals: name, mode: "insensitive" } }, include });
@@ -208,7 +296,15 @@ const reviewRequest = async (id: string, reviewerId: string, input: { decision: 
       let slug = slugify(name);
       for (let i = 2; await tx.category.findFirst({ where: { slug }, select: { id: true } }); i++) slug = `${slugify(name)}-${i}`;
       const max = (await tx.category.aggregate({ _max: { sortOrder: true } }))._max.sortOrder ?? -1;
-      category = await tx.category.create({ data: { name, slug, description: req.reason ?? "", status: "ACTIVE", sortOrder: max + 1 }, include });
+      category = await tx.category.create({
+        data: {
+          name, slug, description: req.reason ?? "", image: req.image ?? null, status: "ACTIVE", sortOrder: max + 1,
+          subCategories: requestedSubs.length
+            ? { create: requestedSubs.map((sub, i) => ({ name: sub.name, description: sub.description ?? "", icon: sub.icon ?? null, image: sub.image ?? null, sortOrder: i })) }
+            : undefined,
+        },
+        include,
+      });
     }
     const row = await tx.categoryRequest.update({
       where: { id }, include: requestInclude,
