@@ -1,0 +1,46 @@
+/// One row per settings group: general | commission | booking | payments | notifications | security | maintenance.
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+enum AuditCategory {
+  USER
+  BUSINESS
+  SERVICE
+  ORDER
+  FINANCE
+  SETTINGS
+  AUTH
+  OTHER
+}
+
+/// Append-only trail of administrative actions. No foreign keys on purpose: history must outlive deleted accounts.
+model AuditLog {
+  id          String        @id @default(uuid())
+  actorId     String?
+  actorName   String
+  actorRole   String
+  /// machine key, e.g. "customer.suspended", "settings.update"
+  action      String
+  /// human readable, e.g. "Suspended customer"
+  summary     String
+  category    AuditCategory
+  entityType  String
+  entityId    String?
+  entityLabel String?
+  before      Json?
+  after       Json?
+  metadata    Json?
+  ip          String?
+  userAgent   String?
+  requestId   String?
+  createdAt   DateTime      @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([category, createdAt])
+  @@index([entityType, entityId])
+}

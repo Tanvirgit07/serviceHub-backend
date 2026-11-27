@@ -1,0 +1,79 @@
+enum CategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CategoryRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Category {
+  id              String             @id @default(uuid())
+  name            String             @unique
+  slug            String             @unique
+  /// sanitized HTML (rich-text editor)
+  description     String             @default("")
+  /// https URL — either pasted by the admin or the Cloudinary URL returned by the upload endpoint
+  image           String?
+  status          CategoryStatus     @default(ACTIVE)
+  /// percent 0–50; null = use the platform default from Settings → Commission
+  commissionRate  Decimal?           @db.Decimal(5, 2)
+  sortOrder       Int                @default(0)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  subCategories   SubCategory[]
+  services        Service[]
+  providerPrefs   ProviderCategory[]
+  requests        CategoryRequest[]
+  commissionRules CommissionRule[]
+  businesses      BusinessProfile[]
+
+  @@index([status, sortOrder])
+}
+
+model SubCategory {
+  id         String    @id @default(uuid())
+  categoryId String
+  name       String
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  category   Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  services   Service[]
+
+  @@unique([categoryId, name])
+}
+
+/// A provider asks the admin to add a category that does not exist yet.
+model CategoryRequest {
+  id         String                @id @default(uuid())
+  providerId String
+  name       String
+  /// sanitized HTML
+  reason     String                @default("")
+  status     CategoryRequestStatus @default(PENDING)
+  reviewedBy String?
+  reviewNote String?
+  /// set when an approved request created (or matched) a real category
+  categoryId String?
+  createdAt  DateTime              @default(now())
+  reviewedAt DateTime?
+  provider   Account               @relation(fields: [providerId], references: [id])
+  category   Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([providerId, createdAt])
+}
+
+/// A provider's own on/off switch per category. No row = enabled.
+model ProviderCategory {
+  providerId String
+  categoryId String
+  enabled    Boolean  @default(true)
+  updatedAt  DateTime @updatedAt
+  provider   Account  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, categoryId])
+}

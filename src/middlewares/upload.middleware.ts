@@ -54,3 +54,15 @@ export const documentUpload = multer({
   },
 });
 
+
+/** Service gallery: up to 8 images per request (the 8-per-service cap is enforced by the service). Use `.array("images", 8)`. */
+export const serviceImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 8, fields: 20, fieldSize: 64 * 1024, parts: 30 },
+  fileFilter: (_req, file, callback) => {
+    if (!allowedMimeTypes.has(file.mimetype)) {
+      return callback(new AppError("Only JPEG, PNG and WebP images are allowed", 400));
+    }
+    callback(null, true);
+  },
+});

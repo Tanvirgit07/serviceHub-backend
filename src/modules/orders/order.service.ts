@@ -1,7 +1,16 @@
 import { prisma } from "../../config/prisma.js";
 import { OrderStatus } from "../../generated/prisma/enums.js";
+import type { Role } from "../../generated/prisma/enums.js";
 import AppError from "../../errors/AppError.js";
+import { orderCustomerService } from "./order.customer.service.js";
+import { orderProviderService } from "./order.provider.service.js";
+import { addEvent, computePricing, getActor, loadBookingContext } from "./order.shared.js";
+import { notifyOrderEvent } from "./order.notify.js";
 
+/**
+ * Legacy `/order` endpoints (the first customer/provider UI). They keep their payloads (the order row with its
+ * service and customer) but every state change goes through the same state machine as the new endpoints.
+ */
 interface CreateOrderPayload {
     customerId: string;
     serviceId: string;
@@ -11,6 +20,11 @@ interface UpdateOrderStatusPayload {
     orderId: string;
     status: OrderStatus;
 }
+
+const withRelations = {
+    service: true,
+    customer: { select: { id: true, name: true, email: true } },
+} as const;
 
 // 1. Create Order
 const createOrder = async (payload: CreateOrderPayload) => {
@@ -29,15 +43,28 @@ const createOrder = async (payload: CreateOrderPayload) => {
         throw new AppError("Service is not available", 400);
     }
 
-    const order = await prisma.order.create({
-        data: {
-            customerId: payload.customerId,
-            serviceId: payload.serviceId
-        },
-        include: {
-            service: true
-        }
+    // no schedule here (that is what POST /orders is for) — the money is still snapshotted
+    const ctx = await loadBookingContext(service.providerId).catch(() => null);
+    const price = Number(service.price);
+    const pricing = ctx ? computePricing(price, ctx) : { amount: price, platformFee: 0, tax: 0, travelFee: 0, total: price };
+    const customer = await getActor(payload.customerId, "CUSTOMER");
+
+    const { order, event } = await prisma.$transaction(async (tx) => {
+        const order = await tx.order.create({
+            data: {
+                customerId: payload.customerId,
+                serviceId: payload.serviceId,
+                providerId: service.providerId,
+                ...pricing
+            },
+            include: {
+                service: true
+            }
+        });
+        const event = await addEvent(tx, order.id, customer, { type: "created", title: "Order placed", toStatus: "PENDING" });
+        return { order, event };
     });
+    await notifyOrderEvent(order, event);
 
     return order;
 };
@@ -62,23 +89,15 @@ const getMyOrders = async (customerId: string) => {
 };
 
 
-// 3. Get Single Order
-const getOrderById = async (orderId: string) => {
+// 3. Get Single Order — only the customer, the provider of the order or an admin (anyone else: 404)
+const getOrderById = async (orderId: string, user: { id: string; role: Role }) => {
 
-    const order = await prisma.order.findUnique({
+    const order = await prisma.order.findFirst({
         where: {
-            id: orderId
+            id: orderId,
+            ...(user.role === "ADMIN" ? {} : { OR: [{ customerId: user.id }, { providerId: user.id }] })
         },
-        include: {
-            service: true,
-            customer: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
+        include: withRelations
     });
 
     if (!order) {
@@ -94,51 +113,8 @@ const cancelOrder = async (
     orderId: string,
     customerId: string
 ) => {
-
-    const order = await prisma.order.findUnique({
-        where: {
-            id: orderId
-        }
-    });
-
-    if (!order) {
-        throw new AppError("Order not found", 404);
-    }
-
-    if (order.customerId !== customerId) {
-        throw new AppError("You are not allowed to cancel this order", 403);
-    }
-
-    if (
-        order.status === OrderStatus.COMPLETED ||
-        order.status === OrderStatus.CANCELLED
-    ) {
-        throw new AppError(
-            `Order cannot be cancelled because it is already ${order.status}`,
-            400
-        );
-    }
-
-    const updatedOrder = await prisma.order.update({
-        where: {
-            id: orderId
-        },
-        data: {
-            status: OrderStatus.CANCELLED
-        },
-        include: {
-            service: true,
-            customer: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
-    });
-
-    return updatedOrder;
+    await orderCustomerService.cancelMine(customerId, orderId, "");
+    return prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: withRelations });
 };
 
 
@@ -147,20 +123,9 @@ const getProviderOrders = async (providerId: string) => {
 
     const orders = await prisma.order.findMany({
         where: {
-            service: {
-                providerId
-            }
+            providerId
         },
-        include: {
-            service: true,
-            customer: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        },
+        include: withRelations,
         orderBy: {
             createdAt: "desc"
         }
@@ -170,66 +135,25 @@ const getProviderOrders = async (providerId: string) => {
 };
 
 
-// 6. Update Order Status
+// 6. Update Order Status (provider) — maps onto the provider actions of the state machine
+const STATUS_ACTION = {
+    CONFIRMED: "accept",
+    IN_PROGRESS: "start",
+    COMPLETED: "complete",
+    CANCELLED: "cancel",
+} as const;
+
 const updateOrderStatus = async (
     payload: UpdateOrderStatusPayload,
     providerId: string
 ) => {
-
-    const order = await prisma.order.findUnique({
-        where: {
-            id: payload.orderId
-        },
-        include: {
-            service: true
-        }
-    });
-
-    if (!order) {
-        throw new AppError("Order not found", 404);
+    const action = STATUS_ACTION[payload.status as keyof typeof STATUS_ACTION];
+    if (!action) {
+        throw new AppError(`An order cannot be moved to ${payload.status.toLowerCase().replace("_", " ")} manually`, 409);
     }
 
-    if (order.service.providerId !== providerId) {
-        throw new AppError(
-            "You are not allowed to update this order",
-            403
-        );
-    }
-
-    if (order.status === OrderStatus.CANCELLED) {
-        throw new AppError(
-            "Cancelled order status cannot be changed",
-            400
-        );
-    }
-
-    if (order.status === OrderStatus.COMPLETED) {
-        throw new AppError(
-            "Completed order status cannot be changed",
-            400
-        );
-    }
-
-    const updatedOrder = await prisma.order.update({
-        where: {
-            id: payload.orderId
-        },
-        data: {
-            status: payload.status
-        },
-        include: {
-            service: true,
-            customer: {
-                select: {
-                    id: true,
-                    name: true,
-                    email: true
-                }
-            }
-        }
-    });
-
-    return updatedOrder;
+    await orderProviderService.act(providerId, payload.orderId, action);
+    return prisma.order.findUniqueOrThrow({ where: { id: payload.orderId }, include: withRelations });
 };
 
 

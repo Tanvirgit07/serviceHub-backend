@@ -1,12 +1,115 @@
+enum ServiceStatus {
+  DRAFT
+  PENDING_APPROVAL
+  PUBLISHED
+  SUSPENDED
+}
+
+/// Why the provider sees a banner on the service (set together with `flagReason`).
+enum ServiceFlagType {
+  REJECTED
+  CHANGES_REQUESTED
+  SUSPENDED
+  UNPUBLISHED
+}
+
+enum HighlightType {
+  INCLUDED
+  EXCLUDED
+  FEATURE
+}
+
 model Service {
-  id           String   @id @default(uuid())
-  title        String
-  description  String
-  price        Decimal
-  availability Boolean  @default(true)
-  providerId   String
-  createAt     DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  orders       Order[]
-  provider     Account  @relation(fields: [providerId], references: [id])
+  id            String             @id @default(uuid())
+  title         String
+  /// sanitized HTML (rich-text editor)
+  description   String
+  price         Decimal
+  availability  Boolean            @default(true)
+  providerId    String
+  /// required for services created through the API; stays nullable for rows that pre-date categories
+  categoryId    String?
+  subCategoryId String?
+  /// job length in minutes
+  duration      Int?
+  /// rows that existed before moderation were already live, hence PUBLISHED; the API always sets the status explicitly
+  status        ServiceStatus      @default(PUBLISHED)
+  /// sanitized HTML, the latest reason an admin gave (shown to the owner only)
+  flagReason    String?
+  flagType      ServiceFlagType?
+  isFeatured    Boolean            @default(false)
+  /// Phase 8 maintains the two rating columns; the orders count is derived from `Order` rows, never stored
+  ratingAvg     Decimal            @default(0) @db.Decimal(3, 2)
+  ratingCount   Int                @default(0)
+  /// when it last entered the moderation queue (queue is oldest-first)
+  submittedAt   DateTime?
+  deletedAt     DateTime?
+  createAt      DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  orders        Order[]
+  provider      Account            @relation(fields: [providerId], references: [id])
+  category      Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  subCategory   SubCategory?       @relation(fields: [subCategoryId], references: [id], onDelete: SetNull)
+  images        ServiceImage[]
+  highlights    ServiceHighlight[]
+  favorites     Favorite[]
+  notes         ModerationNote[]
+  reviews       Review[]
+
+  @@index([categoryId])
+  @@index([providerId, deletedAt])
+  @@index([status, deletedAt])
+}
+
+model ServiceImage {
+  id        String   @id @default(uuid())
+  serviceId String
+  url       String
+  /// Cloudinary public id (used to delete the file)
+  publicId  String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, sortOrder])
+}
+
+model ServiceHighlight {
+  id        String        @id @default(uuid())
+  serviceId String
+  type      HighlightType
+  text      String
+  sortOrder Int           @default(0)
+  service   Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, sortOrder])
+}
+
+model Favorite {
+  id         String   @id @default(uuid())
+  customerId String
+  serviceId  String
+  createdAt  DateTime @default(now())
+  customer   Account  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, serviceId])
+  @@index([customerId, createdAt])
+}
+
+/// Internal moderation history (admin only): every decision writes one, admins may add free notes too.
+model ModerationNote {
+  id         String   @id @default(uuid())
+  serviceId  String
+  /// no foreign key on purpose, history outlives accounts
+  authorId   String?
+  authorName String
+  /// "note" | "approve" | "reject" | "request_changes" | "suspend" | "unpublish" | "reinstate" | "feature" | "unfeature"
+  action     String   @default("note")
+  /// sanitized HTML
+  note       String   @default("")
+  createdAt  DateTime @default(now())
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, createdAt])
 }

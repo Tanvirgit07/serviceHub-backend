@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import catchAsync from "../../utils/catchAsync.js";
 import { authService } from "./auth.service.js";
+import { audit } from "../../utils/audit.js";
+import AppError from "../../errors/AppError.js";
 import sendResponse from "../../utils/sendResponse.js";
 import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto } from "./auth.validation.js";
 
@@ -26,7 +28,19 @@ const signin = catchAsync(async (req: Request, res: Response) => {
 })
 
 const adminSignin = catchAsync(async (req: Request, res: Response) => {
-    const result = await authService.adminSignin(req.body as SigninDto);
+    const dto = req.body as SigninDto;
+    const ctx = { actorRole: "ADMIN", entityType: "Session", entityLabel: "Admin sign in", ip: req.ip, userAgent: req.get("user-agent") ?? undefined, requestId: req.id };
+    let result;
+    try {
+        result = await authService.adminSignin(dto);
+    } catch (err) {
+        // Only 4xx outcomes (bad credentials, suspended...) are security-relevant; never log the password.
+        if (err instanceof AppError && err.statusCode < 500) {
+            await audit({ ...ctx, actorName: dto.email.trim().toLowerCase(), action: "auth.signin_failed", after: { reason: err.message } });
+        }
+        throw err;
+    }
+    await audit({ ...ctx, actorId: result.account.id, actorName: result.account.name, action: "auth.signin" });
     sendResponse(res, { statusCode: 200, message: "Signin successfully!", data: result });
 })
 

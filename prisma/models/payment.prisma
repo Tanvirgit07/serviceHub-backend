@@ -1,0 +1,245 @@
+/// Payment status machine (payment.rules.ts): PENDING → PAID | FAILED · FAILED → PAID (late success) · PAID → PARTIALLY_REFUNDED | REFUNDED.
+/// Shares the PaymentStatus enum with Order.paymentStatus (UNPAID only ever appears on orders).
+model Payment {
+  id                String         @id @default(uuid())
+  /// human number, e.g. PAY-70001
+  number            String         @unique @default(dbgenerated("('PAY-'::text || nextval('payment_number_seq'::regclass))"))
+  orderId           String
+  /// snapshots so lists and IDOR checks never need a join
+  customerId        String
+  providerId        String
+  method            PaymentMethod
+  status            PaymentStatus  @default(PENDING)
+  /// = order.total at checkout time
+  amount            Decimal        @db.Decimal(12, 2)
+  currency          String         @default("USD")
+  /// "sandbox" (or the real gateway name) for online methods, "cash" for cash on service
+  gateway           String
+  gatewaySessionId  String?
+  /// the gateway's transaction id — unique, so one gateway payment can never be credited twice
+  gatewayRef        String?        @unique
+  gatewayFee        Decimal        @default(0) @db.Decimal(12, 2)
+  /// issued when the payment becomes PAID (RCT-20001, …), gap-free
+  receiptNo         String?        @unique
+  /// breakdown snapshot, written when the payment is recognised
+  commissionRate    Decimal?       @db.Decimal(5, 2)
+  commissionAmount  Decimal?       @db.Decimal(12, 2)
+  platformFeeAmount Decimal?       @db.Decimal(12, 2)
+  taxAmount         Decimal?       @db.Decimal(12, 2)
+  providerEarning   Decimal?       @db.Decimal(12, 2)
+  refundedAmount    Decimal        @default(0) @db.Decimal(12, 2)
+  paidAt            DateTime?
+  failedAt          DateTime?
+  failureReason     String?
+  /// set when the provider's earning moved from PROVIDER_PENDING to PROVIDER_PAYABLE (order COMPLETED)
+  earningReleasedAt DateTime?
+  /// occurredAt of the newest gateway event applied (out-of-order protection)
+  lastEventAt       DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  order             Order          @relation(fields: [orderId], references: [id])
+  refunds           Refund[]
+  events            PaymentEvent[]
+  // + partial unique index "Payment_one_active_per_order" (migration SQL): one PENDING/PAID/PARTIALLY_REFUNDED payment per order
+
+  @@index([orderId])
+  @@index([customerId, createdAt])
+  @@index([providerId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// Every gateway notification we accepted, keyed by the gateway's event id: the idempotency record of the webhook.
+model PaymentEvent {
+  id         String   @id @default(uuid())
+  eventId    String   @unique
+  gateway    String
+  type       String
+  paymentId  String?
+  /// PROCESSED | IGNORED (stale / not applicable)
+  outcome    String
+  note       String   @default("")
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+  payload    Json
+  payment    Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([paymentId])
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSED
+}
+
+model Refund {
+  id                  String       @id @default(uuid())
+  /// RF-3001, …
+  number              String       @unique @default(dbgenerated("('RF-'::text || nextval('refund_number_seq'::regclass))"))
+  paymentId           String
+  orderId             String
+  customerId          String
+  providerId          String
+  amount              Decimal      @db.Decimal(12, 2)
+  /// sanitized HTML (rich-text editor)
+  reason              String
+  status              RefundStatus @default(REQUESTED)
+  requestedById       String?
+  requestedByRole     OrderActor
+  decidedById         String?
+  decidedAt           DateTime?
+  decisionNote        String       @default("")
+  gatewayRef          String?
+  processedAt         DateTime?
+  /// last gateway error when an approval could not be completed (the refund is put back to REQUESTED)
+  failureReason       String?
+  ledgerTransactionId String?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+  payment             Payment      @relation(fields: [paymentId], references: [id])
+  // + partial unique index "Refund_one_open_per_payment" (migration SQL): one REQUESTED/APPROVED refund per payment
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+  @@index([customerId, createdAt])
+}
+
+/// Commission override on top of the category rate. provider+category ▶ provider ▶ category ▶ Category.commissionRate ▶ platform default.
+model CommissionRule {
+  id          String    @id @default(uuid())
+  /// at least one of providerId / categoryId is set (CHECK constraint)
+  providerId  String?
+  categoryId  String?
+  /// percent 0–50
+  rate        Decimal   @db.Decimal(5, 2)
+  reason      String    @default("")
+  startsAt    DateTime?
+  endsAt      DateTime?
+  active      Boolean   @default(true)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  provider    Account?  @relation(fields: [providerId], references: [id])
+  category    Category? @relation(fields: [categoryId], references: [id])
+
+  @@index([providerId, active])
+  @@index([categoryId, active])
+}
+
+enum LedgerAccount {
+  /// asset: customer money held at the gateway / platform account
+  GATEWAY_CLEARING
+  /// income: commission + platform fee
+  PLATFORM_REVENUE
+  /// liability: tax collected, owed to the tax authority
+  TAX_PAYABLE
+  /// liability: provider earning of a paid order that is not COMPLETED yet (not withdrawable)
+  PROVIDER_PENDING
+  /// liability: provider balance that can be withdrawn (negative = the provider owes the platform)
+  PROVIDER_PAYABLE
+  /// asset (contra): money that left the platform as payouts
+  PAYOUTS
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerKind {
+  PAYMENT
+  EARNING_RELEASE
+  CASH_SETTLEMENT
+  REFUND
+  PAYOUT
+}
+
+/// Append-only, double-entry. Every business event posts its lines under one transactionId and debits == credits.
+/// No foreign keys on purpose (like AuditLog): the books must outlive any row they point to.
+model LedgerEntry {
+  id            String          @id @default(uuid())
+  transactionId String
+  kind          LedgerKind
+  account       LedgerAccount
+  direction     LedgerDirection
+  /// always > 0 (CHECK constraint); the direction carries the sign
+  amount        Decimal         @db.Decimal(14, 2)
+  currency      String
+  description   String          @default("")
+  paymentId     String?
+  orderId       String?
+  refundId      String?
+  payoutId      String?
+  /// the provider whose PROVIDER_* balance the line moves
+  providerId    String?
+  createdAt     DateTime        @default(now())
+
+  @@index([transactionId])
+  @@index([account, providerId])
+  @@index([orderId])
+  @@index([paymentId])
+  @@index([createdAt])
+}
+
+enum PayoutStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSING
+  PAID
+}
+
+enum PayoutMethodType {
+  BANK
+  BKASH
+  NAGAD
+}
+
+/// A provider's withdrawal destination. The account details are AES-256-GCM encrypted; only the label and last 4 digits are readable.
+model PayoutMethod {
+  id         String           @id @default(uuid())
+  providerId String
+  type       PayoutMethodType
+  label      String
+  /// `v1.<iv>.<tag>.<ciphertext>` (base64url) of { accountName, accountNumber, bankName?, branch? }
+  details    String
+  last4      String
+  isDefault  Boolean          @default(false)
+  /// soft delete: payouts keep pointing at the method they were paid to
+  deletedAt  DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  provider   Account          @relation(fields: [providerId], references: [id])
+  payouts    Payout[]
+
+  @@index([providerId, deletedAt])
+}
+
+model Payout {
+  id                  String           @id @default(uuid())
+  /// PO-5001, …
+  number              String           @unique @default(dbgenerated("('PO-'::text || nextval('payout_number_seq'::regclass))"))
+  providerId          String
+  amount              Decimal          @db.Decimal(12, 2)
+  currency            String
+  status              PayoutStatus     @default(REQUESTED)
+  methodId            String
+  /// copied from the method when requested, so history survives edits
+  methodType          PayoutMethodType
+  methodLabel         String
+  methodLast4         String
+  reference           String?
+  requestedAt         DateTime         @default(now())
+  decidedById         String?
+  decidedAt           DateTime?
+  decisionNote        String           @default("")
+  processedAt         DateTime?
+  ledgerTransactionId String?
+  updatedAt           DateTime         @updatedAt
+  provider            Account          @relation(fields: [providerId], references: [id])
+  method              PayoutMethod     @relation(fields: [methodId], references: [id])
+
+  @@index([providerId, requestedAt])
+  @@index([status, requestedAt])
+}

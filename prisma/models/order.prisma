@@ -1,17 +1,160 @@
-model Order {
-  id         String      @id @default(uuid())
-  customerId String
-  serviceId  String
-  status     OrderStatus @default(PENDING)
-  createdAt  DateTime    @default(now())
-  updatedAt  DateTime    @updatedAt
-  customer   Account     @relation("CustomerOrders", fields: [customerId], references: [id])
-  service    Service     @relation(fields: [serviceId], references: [id])
-}
-
 enum OrderStatus {
   PENDING
   CONFIRMED
+  IN_PROGRESS
   COMPLETED
   CANCELLED
+  NO_SHOW
+}
+
+/// Only the payment service (Phase 7) changes it; orders start UNPAID.
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CARD
+  BKASH
+  NAGAD
+  CASH
+}
+
+/// Who acted on an order (cancellations, timeline events).
+enum OrderActor {
+  CUSTOMER
+  PROVIDER
+  ADMIN
+  SYSTEM
+}
+
+enum RescheduleStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Order {
+  id               String              @id @default(uuid())
+  /// human number, e.g. ORD-10482 — drawn from a Postgres sequence, so it is race-safe
+  number           String              @unique @default(dbgenerated("('ORD-'::text || nextval('order_number_seq'::regclass))"))
+  customerId       String
+  serviceId        String
+  /// owner account of the service, snapshotted at booking time
+  providerId       String
+  status           OrderStatus         @default(PENDING)
+  /// UTC instant the job starts; null only for rows created through the legacy `/order` endpoint
+  scheduledAt      DateTime?
+  endsAt           DateTime?
+  /// label in the platform timezone, e.g. "10:00 – 11:00"
+  slot             String?
+  durationMinutes  Int?
+  addressId        String?
+  /// copy of the address at booking time (label, line1, area, city)
+  addressSnapshot  Json?
+  /// plain text, at most 1000 characters
+  notes            String              @default("")
+  /// money snapshot taken when the order was placed (never recomputed from the live service)
+  amount           Decimal             @default(0) @db.Decimal(12, 2)
+  platformFee      Decimal             @default(0) @db.Decimal(12, 2)
+  tax              Decimal             @default(0) @db.Decimal(12, 2)
+  travelFee        Decimal             @default(0) @db.Decimal(12, 2)
+  total            Decimal             @default(0) @db.Decimal(12, 2)
+  paymentStatus    PaymentStatus       @default(UNPAID)
+  paymentMethod    PaymentMethod?
+  /// snapshot taken when the payment is recognised (paid online / cash collected) — never recomputed
+  commissionRate   Decimal?            @db.Decimal(5, 2)
+  commissionAmount Decimal?            @db.Decimal(12, 2)
+  providerEarning  Decimal?            @db.Decimal(12, 2)
+  assignedStaffId  String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  cancelledAt      DateTime?
+  cancelledBy      OrderActor?
+  cancelReason     String?
+  /// the customer cancelled a confirmed order inside the free-cancellation window
+  lateCancellation Boolean             @default(false)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  customer         Account             @relation("CustomerOrders", fields: [customerId], references: [id])
+  provider         Account             @relation("ProviderOrders", fields: [providerId], references: [id])
+  service          Service             @relation(fields: [serviceId], references: [id])
+  address          Address?            @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  assignedStaff    StaffMember?        @relation(fields: [assignedStaffId], references: [id], onDelete: SetNull)
+  events           OrderEvent[]
+  reschedules      RescheduleRequest[]
+  payments         Payment[]
+  review           Review?
+
+  @@index([customerId, createdAt])
+  @@index([providerId, status, scheduledAt])
+  @@index([status, createdAt])
+  @@index([scheduledAt])
+  @@index([serviceId])
+}
+
+/// Timeline of an order. No foreign key to the actor: history outlives accounts.
+model OrderEvent {
+  id         String       @id @default(uuid())
+  orderId    String
+  actorId    String?
+  actorName  String
+  /// CUSTOMER | PROVIDER | ADMIN | SYSTEM
+  actorRole  OrderActor
+  /// machine key: created | confirmed | declined | started | completed | cancelled | no_show | reschedule_requested | rescheduled | reschedule_rejected | staff_assigned | admin_note | auto_completed | expired
+  type       String
+  title      String
+  note       String       @default("")
+  fromStatus OrderStatus?
+  toStatus   OrderStatus?
+  /// internal events (admin notes) are never shown to the customer or the provider
+  internal   Boolean      @default(false)
+  createdAt  DateTime     @default(now())
+  order      Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model RescheduleRequest {
+  id             String           @id @default(uuid())
+  orderId        String
+  requestedById  String
+  newScheduledAt DateTime
+  newEndsAt      DateTime
+  newSlot        String
+  /// customer's message
+  note           String           @default("")
+  status         RescheduleStatus @default(PENDING)
+  decidedById    String?
+  decidedAt      DateTime?
+  decisionNote   String           @default("")
+  createdAt      DateTime         @default(now())
+  order          Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+}
+
+/// A provider's weekly-hours override on top of the business hours (one row per provider).
+model Availability {
+  providerId String   @id
+  /// { "Monday": { "open": true, "from": "10:00", "to": "16:00" }, … } — only the days that differ from the business hours
+  weekly     Json     @default("{}")
+  updatedAt  DateTime @updatedAt
+  provider   Account  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+}
+
+model BlockedDate {
+  id         String   @id @default(uuid())
+  providerId String
+  /// calendar day in the platform timezone, YYYY-MM-DD
+  date       String
+  reason     String   @default("")
+  createdAt  DateTime @default(now())
+  provider   Account  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, date])
 }

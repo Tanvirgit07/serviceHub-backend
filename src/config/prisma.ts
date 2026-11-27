@@ -31,4 +31,9 @@ const adapter = isNeon
     })()
   : new PrismaPg({ connectionString: env.databaseUrl });
 
-export const prisma = new PrismaClient({ adapter });
+/**
+ * Interactive transactions (payments, orders, ledger postings) make many round-trips. Prisma's 5 s default is
+ * too tight on a remote database such as Neon, where every query adds latency — a slow-but-correct transaction
+ * would be rolled back. These limits only cap how long a transaction may run; they do not change behaviour.
+ */
+export const prisma = new PrismaClient({ adapter, transactionOptions: { maxWait: 10_000, timeout: 30_000 } });

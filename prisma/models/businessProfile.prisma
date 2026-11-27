@@ -1,11 +1,136 @@
+enum BusinessStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
 model BusinessProfile {
-  id           String   @id @default(uuid())
-  businessName String
-  description  String?
-  phone        String
-  address      String
-  accountId    String   @unique
-  createAt     DateTime @default(now())
-  updateAt     DateTime @updatedAt
-  account      Account  @relation(fields: [accountId], references: [id])
+  id                 String              @id @default(uuid())
+  businessName       String
+  /// sanitized HTML (rich-text editor)
+  description        String?
+  phone              String
+  address            String
+  accountId          String              @unique
+  categoryId         String?
+  city               String?
+  employees          Int?
+  experienceYears    Int?
+  logoUrl            String?
+  coverUrl           String?
+  status             BusinessStatus      @default(PENDING)
+  verifiedAt         DateTime?
+  /// Phase 8 maintains these from VISIBLE reviews of the business's services (never incremental math)
+  ratingAvg          Decimal             @default(0) @db.Decimal(3, 2)
+  ratingCount        Int                 @default(0)
+  isAcceptingOrders  Boolean             @default(true)
+  serviceAreas       String[]            @default([])
+  /// internal admin note (sanitized HTML) — never returned to the provider or the public
+  adminNote          String              @default("")
+  adminNoteUpdatedAt DateTime?
+  createAt           DateTime            @default(now())
+  updateAt           DateTime            @updatedAt
+  account            Account             @relation(fields: [accountId], references: [id])
+  category           Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  documents          BusinessDocument[]
+  events             VerificationEvent[]
+  staff              StaffMember[]
+  settings           BusinessSettings?
+  reviews            Review[]
+
+  @@index([status, createAt])
+  @@index([categoryId])
+}
+
+enum DocumentType {
+  TRADE_LICENSE
+  NID
+  TIN
+  OTHER
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model BusinessDocument {
+  id         String          @id @default(uuid())
+  businessId String
+  type       DocumentType
+  fileUrl    String
+  publicId   String
+  fileName   String
+  mimeType   String?
+  size       Int
+  status     DocumentStatus  @default(PENDING)
+  uploadedAt DateTime        @default(now())
+  business   BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, uploadedAt])
+}
+
+enum EventTone {
+  INFO
+  SUCCESS
+  WARNING
+  DANGER
+}
+
+/// Timeline shown to the admin (and, for decisions, to the provider).
+model VerificationEvent {
+  id         String          @id @default(uuid())
+  businessId String
+  title      String
+  /// who: account id (null = system) + a snapshot of the name
+  byId       String?
+  byName     String
+  /// sanitized HTML
+  note       String          @default("")
+  tone       EventTone       @default(INFO)
+  createdAt  DateTime        @default(now())
+  business   BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+}
+
+enum StaffRole {
+  MANAGER
+  TECHNICIAN
+  CLEANER
+  SUPPORT
+}
+
+enum StaffStatus {
+  ACTIVE
+  ON_LEAVE
+  INACTIVE
+}
+
+model StaffMember {
+  id         String          @id @default(uuid())
+  businessId String
+  name       String
+  role       StaffRole       @default(TECHNICIAN)
+  phone      String?
+  email      String?
+  status     StaffStatus     @default(ACTIVE)
+  avatarUrl  String?
+  joinedAt   DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+  business   BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  orders     Order[]
+
+  @@index([businessId, status])
+}
+
+/// Hours, booking rules, pricing, accepted payments, notification prefs — same shape the provider "Business Settings" page uses.
+model BusinessSettings {
+  businessId String          @id
+  value      Json
+  updatedAt  DateTime        @updatedAt
+  business   BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
 }

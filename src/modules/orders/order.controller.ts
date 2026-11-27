@@ -50,7 +50,8 @@ const getOrderById = catchAsync(async (
 ) => {
 
     const result = await orderService.getOrderById(
-        req.params.id as string
+        req.params.id as string,
+        req.user
     );
 
     sendResponse(res, {

@@ -1,27 +1,38 @@
 model Account {
-  id               String                @id @default(uuid())
+  id               String               @id @default(uuid())
   name             String
-  email            String                @unique
+  email            String               @unique
   password         String
-  role             Role                  @default(CUSTOMER)
+  role             Role                 @default(CUSTOMER)
   phone            String?
   avatarUrl        String?
-  status           AccountStatus         @default(ACTIVE)
-  twoFactorEnabled Boolean               @default(false)
+  status           AccountStatus        @default(ACTIVE)
+  twoFactorEnabled Boolean              @default(false)
   emailVerifiedAt  DateTime?
   lastActiveAt     DateTime?
   deletedAt        DateTime?
   adminRoleId      String?
-  createdAt        DateTime              @default(now())
-  updateAt         DateTime              @updatedAt
-  adminRole        AdminRole?            @relation(fields: [adminRoleId], references: [id])
+  createdAt        DateTime             @default(now())
+  updateAt         DateTime             @updatedAt
+  adminRole        AdminRole?           @relation(fields: [adminRoleId], references: [id])
   businessProfile  BusinessProfile?
-  customerOrders   Order[]               @relation("CustomerOrders")
+  customerOrders   Order[]              @relation("CustomerOrders")
+  providerOrders   Order[]              @relation("ProviderOrders")
+  availability     Availability?
+  blockedDates     BlockedDate[]
   refreshSessions  RefreshSession[]
   services         Service[]
   addresses        Address[]
   preferences      UserPreference?
   passwordResets   PasswordResetToken[]
+  categoryRequests CategoryRequest[]
+  categoryPrefs    ProviderCategory[]
+  favorites        Favorite[]
+  payoutMethods    PayoutMethod[]
+  payouts          Payout[]
+  commissionRules  CommissionRule[]
+  reviewsWritten   Review[]             @relation("CustomerReviews")
+  reviewsReceived  Review[]             @relation("ProviderReviews")
 
   @@index([role, status])
   @@index([adminRoleId])

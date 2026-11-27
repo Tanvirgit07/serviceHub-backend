@@ -25,7 +25,7 @@ const getById = catchAsync(async (req: Request, res: Response) => {
 const setStatus = catchAsync(async (req: Request, res: Response) => {
   const { status, reason } = req.body as { status: "ACTIVE" | "INACTIVE" | "SUSPENDED"; reason?: string };
   const result = await adminCustomersService.setStatus(String(req.params.id), status);
-  await auditFromRequest(req, { action: `customer.${status.toLowerCase()}`, entityType: "Customer", entityId: result.id, entityLabel: result.name, metadata: { from: result.previousStatus, to: status, reason } });
+  await auditFromRequest(req, { action: `customer.${status.toLowerCase()}`, entityType: "Customer", entityId: result.id, entityLabel: result.name, before: { status: result.previousStatus }, after: { status }, metadata: reason ? { reason } : undefined });
   sendResponse(res, { statusCode: 200, message: `Customer ${status === "ACTIVE" ? "activated" : status === "SUSPENDED" ? "suspended" : "deactivated"}`, data: result });
 });
 

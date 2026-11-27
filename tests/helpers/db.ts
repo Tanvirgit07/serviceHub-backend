@@ -75,6 +75,7 @@ export const apiClient = (baseUrl: string) => {
     get: (p: string, t?: string) => call("GET", p, t),
     post: (p: string, t?: string, b?: unknown) => call("POST", p, t, b ?? {}),
     patch: (p: string, t?: string, b?: unknown) => call("PATCH", p, t, b ?? {}),
+    put: (p: string, t?: string, b?: unknown) => call("PUT", p, t, b ?? {}),
     del: (p: string, t?: string, b?: unknown) => call("DELETE", p, t, b),
   };
 };

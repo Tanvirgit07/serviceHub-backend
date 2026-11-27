@@ -4,7 +4,7 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "node --import tsx --import ./tests/setup.ts --test tests/*.test.ts",
+    "test": "node --import tsx --import ./tests/setup.ts --test --test-concurrency=1 tests/*.test.ts",
     "build": "npm run db:generate && tsc",
     "start": "node dist/server.js",
     "predev": "npm run db:generate",

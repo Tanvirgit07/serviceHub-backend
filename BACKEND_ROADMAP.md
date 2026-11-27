@@ -417,13 +417,13 @@ Base URL used by the frontends: `http://localhost:5000/api/v1`.
 |---|---|---|---|
 | 0 Foundation | ☑ | — | ☑ (20 tests, incl. DB tests) |
 | 1 Auth, accounts & roles | ☑ | ☑ (behind flags — see README) | ☑ (39 tests, incl. DB tests) |
-| 2 Settings & audit logs | ☐ | ☐ | ☐ |
-| 3 Categories | ☐ | ☐ | ☐ |
-| 4 Business & verification | ☐ | ☐ | ☐ |
-| 5 Services & moderation | ☐ | ☐ | ☐ |
-| 6 Orders & bookings | ☐ | ☐ | ☐ |
-| 7 Payments & payouts | ☐ | ☐ | ☐ |
-| 8 Reviews | ☐ | ☐ | ☐ |
+| 2 Settings & audit logs | ☑ | ☑ (behind flags — see README) | ☑ (50 tests, incl. DB tests) |
+| 3 Categories | ☑ | ☑ (behind flags — see README) | ☑ (61 tests, incl. DB tests) |
+| 4 Business & verification | ☑ | ☑ (behind flags — see README) | ☑ (72 tests, incl. DB tests) |
+| 5 Services & moderation | ☑ | ☑ (behind flags — see README) | ☑ (94 tests, incl. DB tests) |
+| 6 Orders & bookings | ☑ | ☑ (behind flags — see README) | ☑ (116 tests, incl. DB tests) |
+| 7 Payments & payouts | ☑ | ☑ (behind flags — see README) | ☑ (141 tests, incl. DB tests) |
+| 8 Reviews | ☑ | ☐ | ☑ (152 tests, incl. DB tests) |
 | 9 Notifications & messages | ☐ | ☐ | ☐ |
 | 10 Support & disputes | ☐ | ☐ | ☐ |
 | 11 Subscriptions | ☐ | ☐ | ☐ |

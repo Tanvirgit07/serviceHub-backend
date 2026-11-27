@@ -3,6 +3,7 @@ import { env } from "./config/env.js";
 import app from "./app.js";
 import { prisma } from "./config/prisma.js";
 import { logger } from "./utils/logger.js";
+import { startOrderMaintenance } from "./modules/orders/order.jobs.js";
 
 
 
@@ -11,6 +12,10 @@ const server = app.listen(env.port);
 server.once("listening", () => {
   logger.info("✅Server started", { port: env.port, environment: env.nodeEnv });
 });
+
+
+// Phase 6: auto-complete finished bookings and expire unanswered ones (not started in tests, which import app.ts only)
+startOrderMaintenance();
 
 
 // Part 3: Graceful Shutdown

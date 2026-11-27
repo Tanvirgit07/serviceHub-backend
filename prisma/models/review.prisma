@@ -1,0 +1,84 @@
+/// VISIBLE = public, HIDDEN = taken down by an admin, FLAGGED = held back by the keyword filter until an admin approves it
+enum ReviewStatus {
+  VISIBLE
+  HIDDEN
+  FLAGGED
+}
+
+enum ReviewReportStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
+/// One review per completed order. Only VISIBLE, non-deleted reviews count towards `Service` / `BusinessProfile` rating columns.
+model Review {
+  id             String           @id @default(uuid())
+  orderId        String           @unique
+  customerId     String
+  serviceId      String
+  /// owner account of the service (snapshotted from the order)
+  providerId     String
+  businessId     String?
+  rating         Int
+  /// plain text, at most 2000 characters (tags stripped on write)
+  text           String           @default("")
+  status         ReviewStatus     @default(VISIBLE)
+  /// set by the keyword filter, e.g. `Contains a flagged keyword: "scam"`
+  flaggedReason  String?
+  /// why an admin hid it (admin only)
+  hiddenReason   String?
+  /// the latest reason a provider reported it (admin only)
+  reportedReason String?
+  moderatedBy    String?
+  moderatedAt    DateTime?
+  editedAt       DateTime?
+  /// soft delete by the customer
+  deletedAt      DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  order          Order            @relation(fields: [orderId], references: [id])
+  customer       Account          @relation("CustomerReviews", fields: [customerId], references: [id])
+  provider       Account          @relation("ProviderReviews", fields: [providerId], references: [id])
+  service        Service          @relation(fields: [serviceId], references: [id])
+  business       BusinessProfile? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  reply          ReviewReply?
+  reports        ReviewReport[]
+
+  @@index([serviceId, status, deletedAt, createdAt])
+  @@index([businessId, status, deletedAt, createdAt])
+  @@index([providerId, status, deletedAt])
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+}
+
+/// The provider's single public answer to a review (create or replace).
+model ReviewReply {
+  id        String   @id @default(uuid())
+  reviewId  String   @unique
+  authorId  String
+  /// plain text, at most 1000 characters
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  review    Review   @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+}
+
+/// A provider asks the admins to look at a review. Never changes what is public by itself.
+model ReviewReport {
+  id           String             @id @default(uuid())
+  reviewId     String
+  reporterId   String
+  reporterRole Role
+  reason       String
+  status       ReviewReportStatus @default(OPEN)
+  /// admin account id (no foreign key: history outlives accounts)
+  decidedBy    String?
+  decidedAt    DateTime?
+  decisionNote String             @default("")
+  createdAt    DateTime           @default(now())
+  review       Review             @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId, status])
+  @@index([status, createdAt])
+}

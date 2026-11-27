@@ -1,0 +1,111 @@
+import type { Order } from "../../generated/prisma/client.js";
+import { prisma } from "../../config/prisma.js";
+import AppError from "../../errors/AppError.js";
+import { localParts } from "../../utils/timezone.js";
+import { getSetting } from "../platform/platform.service.js";
+import { listOrders, type OrderListQuery } from "./order.list.js";
+import { ACTIVE_STATUSES } from "./order.rules.js";
+import { assertSlotBookable } from "./order.slots.js";
+import { addEvent, applyTransition, detailInclude, getActor, loadBookingContext, lockProvider, toDetailDto } from "./order.shared.js";
+import { notifyOrderEvent } from "./order.notify.js";
+
+const noun = (s: string) => s.toLowerCase().replace("_", " ");
+
+/** Ownership is part of the query: someone else's order simply does not exist for this provider (404). */
+const findOwn = async (providerId: string, id: string): Promise<Order> => {
+  const order = await prisma.order.findFirst({ where: { id, providerId } });
+  if (!order) throw new AppError("Order not found", 404);
+  return order;
+};
+
+const list = (providerId: string, q: OrderListQuery) => listOrders({ providerId }, q, "provider");
+
+const get = async (providerId: string, id: string) => {
+  const [row, { timezone }] = await Promise.all([prisma.order.findFirst({ where: { id, providerId }, include: detailInclude }), getSetting("general")]);
+  if (!row) throw new AppError("Order not found", 404);
+  return toDetailDto(row, timezone);
+};
+
+type Action = "accept" | "decline" | "cancel" | "start" | "complete" | "no_show";
+interface Step { verb: string; to: "CONFIRMED" | "CANCELLED" | "IN_PROGRESS" | "COMPLETED" | "NO_SHOW"; type: string; title: string; from: readonly string[] }
+const STEPS: Record<Action, Step> = {
+  accept: { verb: "accepted", to: "CONFIRMED", type: "confirmed", title: "Accepted by the provider", from: ["PENDING"] },
+  decline: { verb: "declined", to: "CANCELLED", type: "declined", title: "Declined by the provider", from: ["PENDING"] },
+  cancel: { verb: "cancelled", to: "CANCELLED", type: "cancelled", title: "Cancelled by the provider", from: ["PENDING", "CONFIRMED"] },
+  start: { verb: "started", to: "IN_PROGRESS", type: "started", title: "Work started", from: ["CONFIRMED"] },
+  complete: { verb: "completed", to: "COMPLETED", type: "completed", title: "Marked as completed", from: ["CONFIRMED", "IN_PROGRESS"] },
+  no_show: { verb: "marked as a no-show", to: "NO_SHOW", type: "no_show", title: "Customer did not show up", from: ["CONFIRMED"] },
+};
+
+/** accept | decline | cancel | start | complete | no_show — the provider of that order only. `reason` is required for decline and cancel (checked by the validation). */
+const act = async (providerId: string, id: string, action: Action, reason = "") => {
+  const order = await findOwn(providerId, id);
+  const step = STEPS[action];
+  if (!step.from.includes(order.status)) throw new AppError(`An order that is ${noun(order.status)} cannot be ${step.verb}`, 409);
+  if (action === "no_show" && order.scheduledAt && order.scheduledAt.getTime() > Date.now()) throw new AppError("A no-show can only be recorded once the booking time has passed", 409);
+
+  const now = new Date();
+  const data: Parameters<typeof applyTransition>[3]["data"] =
+    step.to === "CANCELLED" ? { cancelledAt: now, cancelledBy: "PROVIDER", cancelReason: reason }
+    : step.to === "IN_PROGRESS" ? { startedAt: now }
+    : step.to === "COMPLETED" ? { completedAt: now, startedAt: order.startedAt ?? now }
+    : undefined;
+  await applyTransition(order, step.to, await getActor(providerId, "PROVIDER"), { type: step.type, title: step.title, note: reason, data });
+  return get(providerId, id);
+};
+
+/** Assign (or clear with `null`) a staff member of the provider's own business. */
+const assignStaff = async (providerId: string, id: string, staffId: string | null) => {
+  const order = await findOwn(providerId, id);
+  if (!ACTIVE_STATUSES.includes(order.status)) throw new AppError(`Staff cannot be changed on an order that is ${noun(order.status)}`, 409);
+  const actor = await getActor(providerId, "PROVIDER");
+
+  let staffName = "";
+  if (staffId) {
+    const staff = await prisma.staffMember.findFirst({ where: { id: staffId, business: { accountId: providerId } } });
+    if (!staff) throw new AppError("Staff member not found", 404);
+    if (staff.status !== "ACTIVE") throw new AppError("This staff member is not active", 409);
+    staffName = staff.name;
+    if (order.scheduledAt && order.endsAt) {
+      const clash = await prisma.order.findFirst({
+        where: { assignedStaffId: staffId, id: { not: order.id }, status: { in: [...ACTIVE_STATUSES] }, scheduledAt: { lt: order.endsAt }, endsAt: { gt: order.scheduledAt } },
+        select: { number: true },
+      });
+      if (clash) throw new AppError(`${staff.name} is already assigned to ${clash.number} at that time`, 409);
+    }
+  }
+  const event = await prisma.$transaction(async (tx) => {
+    const res = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { assignedStaffId: staffId } });
+    if (res.count !== 1) throw new AppError("This order was just changed by someone else. Refresh and try again.", 409);
+    return addEvent(tx, order.id, actor, { type: "staff_assigned", title: staffId ? `Assigned to ${staffName}` : "Staff assignment removed", fromStatus: order.status, toStatus: order.status });
+  });
+  await notifyOrderEvent(order, event);
+  return get(providerId, id);
+};
+
+/** The provider approves or rejects the customer's reschedule request. */
+const decideReschedule = async (providerId: string, requestId: string, approve: boolean, note: string) => {
+  const request = await prisma.rescheduleRequest.findFirst({ where: { id: requestId, order: { providerId } }, include: { order: true } });
+  if (!request) throw new AppError("Reschedule request not found", 404);
+  const order = request.order;
+  if (request.status !== "PENDING") throw new AppError(`This request was already ${request.status.toLowerCase()}`, 409);
+  if (order.status !== "PENDING" && order.status !== "CONFIRMED") throw new AppError(`An order that is ${noun(order.status)} cannot be rescheduled`, 409);
+  const [actor, ctx] = await Promise.all([getActor(providerId, "PROVIDER"), loadBookingContext(providerId)]);
+
+  const event = await prisma.$transaction(async (tx) => {
+    await lockProvider(tx, providerId);
+    const res = await tx.rescheduleRequest.updateMany({ where: { id: request.id, status: "PENDING" }, data: { status: approve ? "APPROVED" : "REJECTED", decidedById: providerId, decidedAt: new Date(), decisionNote: note } });
+    if (res.count !== 1) throw new AppError("This request was just decided by someone else.", 409);
+    if (!approve) return addEvent(tx, order.id, actor, { type: "reschedule_rejected", title: "Reschedule request declined", note, fromStatus: order.status, toStatus: order.status });
+
+    const slot = await assertSlotBookable(tx, { providerId, durationMinutes: order.durationMinutes, scheduledAt: request.newScheduledAt, ctx, excludeOrderId: order.id });
+    const moved = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { scheduledAt: new Date(slot.start), endsAt: new Date(slot.end), slot: slot.label } });
+    if (moved.count !== 1) throw new AppError("This order was just changed by someone else. Refresh and try again.", 409);
+    return addEvent(tx, order.id, actor, { type: "rescheduled", title: `Rescheduled to ${localParts(new Date(slot.start), ctx.timezone).date}, ${slot.label}`, note, fromStatus: order.status, toStatus: order.status });
+  });
+  await notifyOrderEvent(order, event);
+  return get(providerId, order.id);
+};
+
+export const orderProviderService = { list, get, act, assignStaff, decideReschedule };
+export type ProviderAction = Action;

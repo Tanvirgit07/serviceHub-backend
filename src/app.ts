@@ -18,7 +18,11 @@ app.use(requestId);
 app.use(requestLogger);
 app.use(helmet());
 app.use(cors(corsOptions));
-app.use(express.json({ limit: "1mb" }));
+// The payment webhook is signed over the exact bytes the gateway sent, so keep them for that route only.
+app.use(express.json({
+  limit: "1mb",
+  verify: (req, _res, buf) => { if ((req as express.Request).originalUrl.startsWith("/api/v1/payments/webhook")) (req as express.Request).rawBody = buf; },
+}));
 
 app.get("/", (_req, res) => {
   res.json({

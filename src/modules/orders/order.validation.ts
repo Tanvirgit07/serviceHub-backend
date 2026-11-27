@@ -19,6 +19,7 @@ const updateOrderStatusSchema = z.object({
     status: z.enum([
       OrderStatus.PENDING,
       OrderStatus.CONFIRMED,
+      OrderStatus.IN_PROGRESS,
       OrderStatus.COMPLETED,
       OrderStatus.CANCELLED,
     ], {

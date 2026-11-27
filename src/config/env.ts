@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { createHash } from "node:crypto";
 
 export const parseEnv = (source: NodeJS.ProcessEnv) => {
   const databaseUrl = source.DATABASE_URL?.trim();
@@ -88,6 +89,21 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   const trustProxy = trustProxyText ? Number(trustProxyText) : 0;
   if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error("TRUST_PROXY must be 0 or a positive integer");
 
+  // Payments (Phase 7). Dev/test fall back to fixed keys so the suite and local demos work without setup; production must set real ones.
+  const gateway = (source.PAYMENT_GATEWAY?.trim().toLowerCase() || "sandbox");
+  if (gateway !== "sandbox") throw new Error('PAYMENT_GATEWAY must be "sandbox" (no other gateway adapter is installed yet — see README "Plugging in a real gateway")');
+  const webhookSecret = source.PAYMENT_WEBHOOK_SECRET?.trim() || (nodeEnv === "production" ? "" : "dev-only-payment-webhook-secret");
+  if (!webhookSecret) throw new Error("PAYMENT_WEBHOOK_SECRET is required in production");
+  if (nodeEnv === "production" && webhookSecret.length < 32) throw new Error("PAYMENT_WEBHOOK_SECRET must be at least 32 characters");
+  const keyText = source.PAYOUT_ENCRYPTION_KEY?.trim();
+  if (!keyText && nodeEnv === "production") throw new Error("PAYOUT_ENCRYPTION_KEY is required in production (32 random bytes as 64 hex characters or base64)");
+  let payoutKey: Buffer;
+  if (keyText) {
+    payoutKey = /^[0-9a-f]{64}$/i.test(keyText) ? Buffer.from(keyText, "hex") : Buffer.from(keyText, "base64");
+    if (payoutKey.length !== 32) throw new Error("PAYOUT_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64)");
+  } else payoutKey = createHash("sha256").update("servicehub-dev-only-payout-key").digest();
+  const payments = { gateway, webhookSecret, webhookToleranceSeconds: toPositiveInt(source.PAYMENT_WEBHOOK_TOLERANCE_SECONDS, 300, "PAYMENT_WEBHOOK_TOLERANCE_SECONDS"), payoutEncryptionKey: payoutKey };
+
   return {
     port,
     nodeEnv,
@@ -98,6 +114,7 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
     rateLimit,
     trustProxy,
     jwt,
+    payments,
   };
 };
 

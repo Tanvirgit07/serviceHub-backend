@@ -7,7 +7,7 @@ import type { ProviderListQuery } from "./admin_providers.validation.js";
 
 const include = {
   businessProfile: true,
-  services: { select: { id: true, _count: { select: { orders: true } } } },
+  services: { where: { deletedAt: null }, select: { id: true, _count: { select: { orders: true } } } },
 } satisfies Prisma.AccountInclude;
 
 type ProviderRow = Prisma.AccountGetPayload<{ include: typeof include }>;
@@ -53,7 +53,7 @@ const list = async (q: ProviderListQuery) => {
 const getById = async (id: string) => {
   const account = await prisma.account.findFirst({
     where: { id, role: "PROVIDER", deletedAt: null },
-    include: { ...include, services: { orderBy: { createAt: "desc" }, take: 20, select: { id: true, title: true, price: true, availability: true, createAt: true, _count: { select: { orders: true } } } } },
+    include: { ...include, services: { where: { deletedAt: null }, orderBy: { createAt: "desc" }, take: 20, select: { id: true, title: true, price: true, availability: true, createAt: true, _count: { select: { orders: true } } } } },
   });
   if (!account) throw new AppError("Provider not found", 404);
   return {
