@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-import { env } from "../config/env.js";
+import { verifyAccessToken } from "../utils/jwt.js";
 import { prisma } from "../config/prisma.js";
 import AppError from "../errors/AppError.js";
 
@@ -17,7 +16,7 @@ const blockInactiveAccounts = async (req: Request, _res: Response, next: NextFun
 
   let id: string;
   try {
-    id = (jwt.verify(token, env.jwt.accessSecret) as { id: string }).id;
+    id = verifyAccessToken<{ id: string }>(token).id;
   } catch {
     return next(); // authMiddleware will produce the proper 401 where login is required
   }

@@ -191,8 +191,109 @@ Migration: `20261127070000_phase7_payments` (number sequence `PAY-`, `RCT-`, `RF
 | Seed | `ORD-9007…9010` নতুন COMPLETED demo order; ৫টা review (২টায় reply) ও aggregate (idempotent) |
 
 Migration: `20261127080000_phase8_reviews`।
-**ফ্রন্টএন্ড সুইচ:** ওয়েবসাইট my reviews + service/provider page-এর review list; provider Reviews; অ্যাডমিন Reviews।
-**বাকি:** notification (Phase 9)।
+**ফ্রন্টএন্ড সুইচ (হয়ে গেছে):** `NEXT_PUBLIC_USE_BACKEND_REVIEWS=true` (ওয়েবসাইট `.env`) → My Reviews (`MyReviewsLive`), service ও provider page-এর review list (`PublicReviews`, rating bar ক্লিক করে ফিল্টার), provider Reviews (`ReviewsLive`, reply/report); `NEXT_PUBLIC_ADMIN_BACKEND_REVIEWS=true` (dashboard `.env.local`) → অ্যাডমিন Reviews।
+**বাকি:** কিছু না (notification → Phase 9)।
+
+
+## Phase 9 — Notification ও Message
+
+| বিষয় | যা আছে |
+|---|---|
+| Model | `Notification` (`BOOKING\|PAYMENT\|MESSAGE\|REVIEW\|REFUND\|SYSTEM`, `href`, `event`, `readAt`), `Conversation` (customer ↔ provider জোড়া-পিছু **একটাই** thread; `customerUnread/providerUnread` counter), `Message` (plain text ≤২০০০), `Outbox` (`EMAIL\|SMS`, `PENDING\|SENT\|FAILED`, `attempts`, `nextAttemptAt`), `Broadcast` (অ্যাডমিন announcement ইতিহাস) |
+| `notify()` | `src/modules/notifications/notify.ts` — commit-এর **পরে** ডাকা হয়, কখনো throw করে না (notification ফেল করলে order/payment আটকায় না)। User preference (Phase 1) মানে: `booking/payment/messages` বন্ধ থাকলে ওই type আসে না; `SYSTEM` ও `REVIEW` সবসময় আসে। E-mail শুধু `email` চালু থাকলে, SMS শুধু `sms` চালু + ফোন নম্বর থাকলে। Inactive/suspended account কিছু পায় না। `notifyAdmins(module, …)` শুধু ওই module-এ `view` permission-ওয়ালা অ্যাডমিনদের (super admin সহ) |
+| কোথায় ডাকা হয় | **Order** timeline-এর প্রতিটি event (`order.notify.ts`: নিজের কাজের notification নিজে পায় না, internal note কখনো না) · **Review** (new → provider, flagged → admin, reply → customer, hide → customer+provider **কারণ ছাড়া**, report → admin) · **Payment** (online paid/failed → customer/provider) · **Refund** (request → admin, processed/rejected → customer/provider) · **Payout** (request → admin, approve/reject/paid → provider) · **Business verification** (verify/reject/suspend/reactivate → owner, নতুন document → admin) · **Service moderation** (সব সিদ্ধান্ত → provider, submit → admin) |
+| Notification API | `GET /me/notifications` (`type`, `unread`, page; `meta.unread`) · `GET /me/notifications/unread-count` (`{notifications, messages}`) · `PATCH /me/notifications/read-all` · `PATCH /me/notifications/:id/read` · `DELETE /me/notifications/:id` — সব role (C/P/A), অন্যের id-তে `404` |
+| Realtime | `GET /me/stream` — **SSE** (`ready`, `notification`, `unread`, `message`, `read` event; ২৫ সেকেন্ডে heartbeat; user-পিছু সর্বোচ্চ ৫ connection)। `realtime.ts`-এর `RealtimeHub` interface-এর পেছনে: **এখন in-memory (এক API process-এর জন্য)**; একাধিক instance চালালে Redis pub/sub দিয়ে `setRealtimeHub()` বদলাতে হবে (Phase 13 নোট)। Frontend `fetch` stream ব্যবহার করে (EventSource-এ Authorization header দেওয়া যায় না) |
+| Message API | `GET /conversations` · `POST /conversations {participantId, orderId?, message?}` · `GET /conversations/:id` · `GET /conversations/:id/messages?before&limit` (পুরনো→নতুন) · `POST …/messages {body}` · `PATCH …/read` — শুধু CUSTOMER/PROVIDER |
+| Message নিয়ম | Customer শুধু **VERIFIED** provider-কে (account id বা business id) লিখতে পারে। Provider শুধু যে customer-এর সাথে **অন্তত একটা order** আছে তাকে। Thread-এর বাইরের কেউ `404`। Tag মুছে যায়, খালি/২০০০+ অক্ষর `400`। অপর পক্ষ inactive হলে `409`। এক burst-এ একটাই bell entry (আগের message unread থাকলে নতুন notification হয় না)। Rate limit: ৪০/মিনিট |
+| Broadcast | `POST /admin/notifications/broadcast {title, body, href?, audience ALL\|CUSTOMERS\|PROVIDERS\|ADMINS, channels[in_app,email]}` (`Settings → edit`) · `GET /admin/notifications/broadcasts`। `href` শুধু `/` দিয়ে শুরু path। ৫০০-র batch-এ পাঠায়; audit `notification.broadcast`। Email শুধু `email` চালু থাকা ব্যক্তিদের |
+| E-mail | `Outbox` queue + worker (`outbox.ts`, ডিফল্ট ১৫ সেকেন্ড): পাঠাতে না পারলে exponential back-off (৩০স→১ঘণ্টা), `OUTBOX_MAX_ATTEMPTS` (৫) পর `FAILED`। Worker একাধিক process-এ নিরাপদ (row আগে claim হয়)। **SMTP key না থাকলে worker চলে না, row `PENDING` থাকে** — পরে key দিলে নিজেই চলে যাবে। **SMS সুবিধা বাদ দেওয়া হয়েছে** (শুধু e-mail ও অ্যাপের ভেতরের notification) |
+| Test | `tests/phase9.notifications.test.ts` (১১টা) — order/review/payment hook, preference, IDOR, thread নিয়ম, unread counter, read receipt, paging, broadcast permission/audience/outbox, outbox retry→FAILED, SSE (শুধু নিজের stream-এ event) |
+
+Migration: `20261127090000_phase9_notifications`।
+**ফ্রন্টএন্ড সুইচ:** ওয়েবসাইট `.env` → `NEXT_PUBLIC_USE_BACKEND_NOTIFICATIONS=true` (customer ও provider-এর bell, Notifications, Messages, sidebar badge, "Message provider/customer" বাটন, `RealtimeProvider`); dashboard `.env.local` → `NEXT_PUBLIC_ADMIN_BACKEND_NOTIFICATIONS=true` (admin bell + নতুন `/notifications` পেজ: inbox ও announcement)।
+
+
+## Phase 10 — Support ticket ও Dispute
+
+| বিষয় | যা আছে |
+|---|---|
+| Model | `Ticket` (`TCK-4400…` sequence, `requesterRole`, `category`, `priority LOW..URGENT`, `status OPEN\|IN_REVIEW\|RESOLVED\|CLOSED`, `assigneeId`, `orderId?`, `slaDueAt`, `firstResponseAt`, `awaitingStaff`, `csat`), `TicketMessage` (sanitized HTML, `isInternal`, `attachments [{url,name}]`), `CannedReply`, `Dispute` (`DSP-2200…`, **order-পিছু একটাই**, `reason`, `status OPEN\|UNDER_REVIEW\|ESCALATED\|RESOLVED`, `resolution REFUND\|PARTIAL_REFUND\|DISMISS`, `refundId`), `DisputeMessage` (`toRole`, `isInternal`), `DisputeEvidence`, `DisputeEvent` (timeline) |
+| Settings | নতুন গ্রুপ `support`: `ticketSlaHours {LOW 72, MEDIUM 48, HIGH 24, URGENT 4}`, `disputeSlaHours 72`, `disputeWindowDays 14` (`PATCH /admin/settings/support`) |
+| Ticket (C/P) | `POST /tickets` (category role-ভেদে, নিজের order ছাড়া `404`, attachment শুধু আমাদের Cloudinary URL) · `POST /tickets/attachments` (multipart `file`) · `GET /me/tickets` (+`counts`) · `GET /tickets/:id` (uuid বা `TCK-…`; internal note/assignee/SLA দেখানো হয় না; staff-এর নাম "ServiceHub Support") · `POST /tickets/:id/messages` (RESOLVED-এ লিখলে আবার OPEN; CLOSED-এ `409`) · `POST /tickets/:id/close {csat?}` |
+| Ticket (Admin, `Support`) | `GET /admin/tickets` (status/priority/category/requesterRole/assignee=me\|unassigned\|id/search/`overdue`/sort=newest\|oldest\|priority\|sla, `meta.counts{all,OPEN…,overdue,unassigned,mine}`) · `GET /:id` · `PATCH …/assign\|status\|priority` · `POST …/reply {body, internal?, status?}` — প্রথম public reply SLA ঘড়ি থামায়, ticket নিজের নামে নেয়, `IN_REVIEW` করে, requester-কে notify+email করে; internal note কাউকে জানায় না · canned replies `GET/POST/PATCH/DELETE /admin/canned-replies` (delete-এ `Support → delete`) · RESOLVED ৭ দিন পর `CLOSED` (ঘণ্টায় job) |
+| Dispute (C/P) | `POST /orders/:id/dispute {reason, description}` — order-এর customer বা provider; `PENDING` order ও শুরু-না-হওয়া booking `409`; `support.disputeWindowDays` পরে `409`; দ্বিতীয়টা `409` · `GET /me/disputes` · `GET /disputes/:id` · `POST …/messages` · `POST …/evidence` (multipart, ≤১০টা, Cloudinary না থাকলে `503`)। এক thread-এ দুই পক্ষ; admin বার্তা এক পক্ষকে বা দুই পক্ষকে; internal note কেউ দেখে না; RESOLVED-এ `409` |
+| Dispute (Admin, `Disputes`) | `GET /admin/disputes` (+`counts`, `overdue`) · `GET /:id` (refund, internal note, timeline) · `PATCH …/assign\|priority` · `POST …/messages {to?, internal?}` · `POST …/escalate {note}` · `POST …/resolve {resolution, amount?, note}` — **`approve` permission লাগে** (Support role পারে না; Admin/Super Admin পারে) |
+| Refund | `REFUND`/`PARTIAL_REFUND` → Phase 7 `refundService.request` (admin হিসেবে) + `approve` (gateway + ledger) **আগে**, তারপর dispute `RESOLVED`। Gateway ফেল করলে dispute খোলা থাকে (`502`), refund queue-তে থাকে, `refundId` মনে থাকে, আবার resolve করলে **ওই একই refund** retry হয় (দ্বিতীয় refund না)। অনলাইনে পেইড না হলে refund resolution `409` |
+| Notification | ticket created/reply/assigned/resolved, dispute opened/message/resolved — সব `notify()` দিয়ে (Phase 9); প্রতিটি admin কাজ audit-এ |
+| Test | `tests/phase10.support.test.ts` (৬টা) — ticket lifecycle, IDOR, filter/sort/SLA/overdue, canned replies, auto-close, dispute নিয়ম, audience-ভিত্তিক বার্তা, evidence, escalate, partial/full refund + ledger balanced, retry-safe refund |
+
+Migration: `20261127100000_phase10_support`।
+**ফ্রন্টএন্ড সুইচ:** ওয়েবসাইট `.env` → `NEXT_PUBLIC_USE_BACKEND_SUPPORT=true` (customer ও provider Help & Support: ticket list/new/thread + attachment, "My disputes", dispute পেজ, order পেজে "Report a problem"); dashboard `.env.local` → `NEXT_PUBLIC_ADMIN_BACKEND_SUPPORT=true` (Support inbox/detail, Disputes list/detail + resolve)।
+
+
+## Phase 11 — Subscription ও plan limit
+
+| বিষয় | যা আছে |
+|---|---|
+| Model | `Plan` (`key`, `monthlyPrice/yearlyPrice`, `commissionDiscount` (percentage point), `maxServices`, `maxStaff`, `features`, `trialDays`, `isActive`, `isPopular`, `isDefault`) — migration-এ **Free / Pro / Business** seed করা; `Subscription` (`SUB-901…`, provider-পিছু **একটাই**, `TRIALING\|ACTIVE\|EXPIRED\|CANCELLED`, `interval`, `currentPeriodStart/End`, `cancelAtPeriodEnd`, `pendingPlanId` (renewal-এ downgrade), `trialUsed`), `SubscriptionInvoice` (`INV-30001…`, plan/দামের snapshot, `credit`, `PAID\|PENDING\|FAILED\|VOID`) |
+| কোন plan চলছে | `ACTIVE` (period শেষ + grace `SUBSCRIPTION_GRACE_DAYS`=৩ দিন পর্যন্ত) বা `TRIALING` subscription-এর plan; নইলে **default (Free) plan** — row লাগে না। `getEffectivePlan(providerId)` |
+| Limit | `assertWithinPlan(providerId, "services"\|"staff")` — service তৈরি (`createService`) ও staff যোগ (`createStaff`)-এর **আগে** ডাকা হয় → `403 "Your Free plan allows up to 3 services. Upgrade your plan…"`। Plan নামলে আগের item থাকে (grandfather), শুধু নতুন যোগ বন্ধ |
+| Commission | `resolveCommission` এখন provider-এর plan-এর `commissionDiscount` বাদ দেয় (min 0); provider-এর নামে আলাদা rule থাকলে তার ওপর **stack হয় না** (`planDiscount` ফেরত আসে) |
+| Provider API | `GET /plans` (public) · `GET /provider/subscription` (plan, usage/limit, subscription, pendingInvoice, `trialAvailable`, শেষ ৫ invoice) · `POST /provider/subscription {planId, interval}` · `POST …/cancel {reason?}` · `POST …/resume` · `GET …/invoices` · `DELETE …/invoices/:id` (নিজের PENDING invoice বাতিল) |
+| Subscribe নিয়ম | প্রথম paid plan-এ `trialDays` (১৪) **ফ্রি ট্রায়াল, জীবনে একবার**; ট্রায়ালের সময় subscribe = ট্রায়াল paid-এ রূপান্তর। **Upgrade** সঙ্গে সঙ্গে, আগের period-এর অব্যবহৃত সময়ের **credit** বাদ দিয়ে charge; **Downgrade** renewal-এ (`pendingPlan`) — usage নতুন plan-এ না ধরলে `409`; Free বেছে নেওয়া = period শেষে cancel; ট্রায়াল cancel = সঙ্গে সঙ্গে, charge নেই |
+| Billing mode | `SUBSCRIPTION_BILLING`: **`sandbox`** (dev/test: charge সঙ্গে সঙ্গে সফল; production-এ **নিষিদ্ধ**) বা **`manual`** (production ডিফল্ট: invoice `PENDING`, admin টাকা পেয়ে `mark-paid` করলে plan চালু)। আসল recurring gateway লাগলে `billing.ts`-এর `BillingProvider` implement করে `setBilling()` |
+| Maintenance job | ঘণ্টায় (`subscription.jobs.ts`): period শেষ + cancel → `CANCELLED`; ট্রায়াল শেষ → charge (সফল → `ACTIVE`, নইলে `EXPIRED`); active → renewal (pending downgrade প্রযোজ্য হলে সেটা) ও নতুন invoice; manual-এ অপরিশোধিত invoice grace-এর পর → `EXPIRED`; ট্রায়াল শেষের ৩ দিন আগে **একবার** reminder। বারবার চালালেও নিরাপদ |
+| Admin (module `Payments`) | `GET/POST/PATCH /admin/plans` (default plan বন্ধ/দামি/নামহীন করা যায় না; পরিবর্তনে `isDefault` একটাই) · `GET /admin/subscriptions` (filter + `meta.stats{mrr, active, trialing, churnRate}` + ৬ মাসের `trend`) · `PATCH /admin/subscriptions/:id` (plan বদল, কারণ বাধ্যতামূলক) · `POST …/cancel` · `POST …/reactivate` (`approve`) · `GET /admin/subscription-invoices` · `POST …/mark-paid {reference}` / `…/void {reason}` (`approve`) — সবই audit-এ |
+| Notification | trial শুরু/শেষ হচ্ছে, activated/upgraded/renewed/expired/ended, invoice pending (admin-কেও), paid, admin-এর বদল — সব `notify()` |
+| Seed | `db:seed` demo provider-দের Pro/Business subscription দেয় (যাতে Free-এর ৩ service/১ staff-এ আটকে না যায়); idempotent |
+| Test | `tests/phase11.subscriptions.test.ts` (১০টা) — plan CRUD/নিয়ম, পূর্ণ lifecycle (trial→paid→upgrade+credit→downgrade→cancel), usage-না-ধরলে downgrade `409`, renewal/expiry job, trial reminder, limit enforcement (403), commission discount, manual billing (pending→paid/void/stale/grace), admin stats ও override, env |
+
+Migration: `20261127110000_phase11_subscriptions` (Free/Pro/Business seed সহ)।
+**ফ্রন্টএন্ড সুইচ:** ওয়েবসাইট `.env` → `NEXT_PUBLIC_USE_BACKEND_SUBSCRIPTIONS=true` (provider **Plan & Billing** পেজ `/provider/p_billing` + sidebar entry); dashboard `.env.local` → `NEXT_PUBLIC_ADMIN_BACKEND_SUBSCRIPTIONS=true` (Subscriptions: plan CRUD, subscription তালিকা, invoice-এ "Mark as paid", revenue chart)।
+
+
+## Phase 12 — Customer list, CRM, Analytics ও Report
+
+| বিষয় | যা আছে |
+|---|---|
+| Model | `ServiceView` (service, দর্শক-hash, **দিন** — `@@unique(serviceId, viewerKey, viewDate)` → দিনে একজন দর্শক একবার), `CustomerNote` (plain ≤২০০০), `FollowUp` (`OPEN\|DONE`, `dueAt`, note ≤৫০০), `CustomerTag`। **Segment সংরক্ষণ হয় না — SQL-এ হিসাব হয়।** নতুন index: `Order(providerId, createdAt)`, `Order(createdAt)` |
+| Settings | নতুন গ্রুপ `crm`: `vipSpend 180`, `newDays 60`, `atRiskDays 30`, `lapsedDays 90` (`lapsedDays > atRiskDays` বাধ্যতামূলক) — `PATCH /admin/settings/crm` |
+| Segment নিয়ম | cancelled বাদে booking-ই "order"; খরচ = COMPLETED order-এর `total`। অগ্রাধিকার: **LAPSED** (শেষ order `lapsedDays`-এর আগে) > **AT_RISK** > **VIP** (খরচ ≥ `vipSpend`) > **NEW** (একটাই order, `newDays`-এর মধ্যে) > **REGULAR**। শুধু cancelled booking আছে এমন লোক customer না |
+| Provider API | `GET /provider/customers` (`search`, `segment`, `tag`, `sort=recent\|oldest\|value\|orders\|name`, page; `meta.counts` প্রতি segment + `meta.totals`) · `GET /provider/customers/:id` (order-তালিকা, notes, follow-ups, tags) · `GET /provider/crm/segments` (গণনা + নিয়মের লেখা) · `GET/POST /provider/crm/:customerId/notes` · `DELETE /provider/crm/notes/:id` · `GET/POST /provider/crm/:customerId/follow-ups` · `GET /provider/crm/follow-ups` (সব open, সবচেয়ে আগে due আগে, `overdue` সংখ্যা) · `PATCH/DELETE /provider/crm/follow-ups/:id` · `PUT /provider/crm/:customerId/tags` (পুরো সেট বদলায়, lower-case, ≤১২)। **নিজের customer ছাড়া সব `404`; note/tag/follow-up অন্য provider কখনো দেখে না** |
+| Analytics | `GET /provider/analytics?range=7d\|30d\|90d\|12m`: KPI (views, inquiries = শুরু-হওয়া chat, bookings, completed, revenue, conversion, repeat%, AOV + আগের সমান সময়ের সাথে delta), `trend` (দিন/সপ্তাহ/মাস bucket, প্ল্যাটফর্ম timezone-এ), funnel, weekday (শনি আগে), hour, top services (views/bookings/conversion/revenue), geography (address-এর area/city)। সবই **aggregate SQL**, ৬০ সেকেন্ড cache |
+| Service view | `GET /services/:id` (public) → `trackServiceView`: দিনে এক দর্শক এক service-এ একবার; **owner, admin, bot/curl গোনা হয় না**; কাঁচা IP/user id রাখা হয় না (salted SHA-256) |
+| Admin Overview | `GET /admin/overview?range=` (যেকোনো admin): orders, GMV, platform revenue (commission+fee), AOV, নতুন customer/provider (delta সহ), active provider, completion rate, rating, trend, top provider/category, **needsAttention** (verification, service approval, category request, ticket/dispute (+SLA পেরোনো), refund, payout, review, subscription invoice — প্রতিটির লিংক)। **Payments permission না থাকলে টাকার অঙ্ক `null`, আর শুধু নিজের module-এর queue দেখায়** |
+| Admin Reports | `GET /admin/reports/:type?range=&format=csv` (`Reports → view`): `revenue`, `orders`, `providers`, `categories`, `funnel` → `{columns, rows, summary}`; CSV-তে formula-injection আটকানো (`=`/`+`/`-`/`@` আগে `'`) |
+| Cache | `analytics/cache.ts`: ৬০–১২০ সেকেন্ড in-process cache + একই query একসাথে এলে একবার চলে; test-এ বন্ধ। একাধিক instance-এ প্রতিটির নিজের cache (সংখ্যা ১–২ মিনিট পুরনো হলে সমস্যা নেই) |
+| Test | `tests/phase12.crm.test.ts` (৭টা) — সব segment ও settings বদলালে সরে যাওয়া, filter/sort/search/paging (LIKE-escape), IDOR, note/follow-up/tag-এর গোপনীয়তা, view-গণনার নিয়ম, analytics-এর প্রতিটি অঙ্ক হাতে-গোনা সংখ্যার সাথে মেলানো, admin overview/report DB-র সাথে মেলানো, permission, CSV injection |
+
+Migration: `20261127120000_phase12_crm_analytics`।
+**ফ্রন্টএন্ড সুইচ:** ওয়েবসাইট `.env` → `NEXT_PUBLIC_USE_BACKEND_ANALYTICS=true` (provider **Customers, CRM (segment কার্ড, follow-up তালিকা, customer sheet: tag/follow-up/note), Analytics**); dashboard `.env.local` → `NEXT_PUBLIC_ADMIN_BACKEND_ANALYTICS=true` (**Overview** ও **Reports** — টেবিল, chart, CSV download)।
+
+
+## Phase 13 — Hardening ও Deployment
+
+**নিরাপত্তা review-এর ফল** (তীব্রতা অনুযায়ী; সবগুলো ঠিক করা হয়েছে ও test আছে — `tests/phase13.hardening.test.ts`, `tests/routeAudit.test.ts`):
+
+| # | তীব্রতা | সমস্যা | ঠিক করা |
+|---|---|---|---|
+| 1 | **HIGH** | **Privilege escalation:** `Staff → create/edit` আছে এমন যেকোনো admin নিজের চেয়ে বেশি ক্ষমতার role (এমনকি Super Admin) কাউকে দিতে, বা নতুন শক্তিশালী role বানাতে পারত | `admin_roles/grant.ts → assertCanGrant`: কেউ নিজের permission-এর **উপসেটের** বেশি দিতে পারে না (শুধু Super Admin পারে); নিজের চেয়ে শক্তিশালী admin-কে বদলানো/নিষ্ক্রিয়/মোছা/re-invite-ও নিষিদ্ধ |
+| 2 | **HIGH** | **তথ্য ফাঁস:** legacy `GET /provider` ও `/provider/:id` (যেকোনো লগইন-করা user) সব provider-এর **e-mail**, **internal `adminNote`**, অযাচাইকৃত ব্যবসা ও draft service ফেরত দিত | শুধু public তথ্য (verified ব্যবসা, published service, e-mail/internal ছাড়া), `take: 100` |
+| 3 | **HIGH** | **Password reset / staff invite e-mail যেত না** (শুধু dev-এ log) — production-এ কেউ পাসওয়ার্ড reset বা invite গ্রহণ করতে পারত না | Outbox দিয়ে e-mail (`reset-password` লিংক, invite লিংক + admin URL); অজানা e-mail-এ কিছু queue হয় না, উত্তর হুবহু এক |
+| 4 | MEDIUM | legacy `GET/PATCH /b_profile/me` মালিককে **internal admin note** দেখাত; `description` sanitize হতো না | `omit` + `sanitizeHtml` |
+| 5 | MEDIUM | JWT-তে algorithm pin ছিল না; secret বদলালে সবাই sign-out | `utils/jwt.ts`: `HS256` pin, `JWT_*_SECRET_PREVIOUS` দিয়ে rotation (expired token expired-ই থাকে) |
+| 6 | MEDIUM | বড় (>১MB) JSON body-তে `500` | `413` (ও body-parser-এর অন্য client-ভুল `4xx`) |
+| 7 | LOW | পুরো API-তে flood guard নেই (শুধু `/auth`) | `API_RATE_LIMIT_MAX` (ডিফল্ট ৬০০/মিনিট/IP; health ও SSE বাদ) |
+| 8 | LOW | ticket/dispute thread-এ unbounded query | `take: 1000` |
+
+**স্বয়ংক্রিয় route audit** (`src/docs/registry.ts`): প্রতিটি route রেকর্ড হয়; test প্রমাণ করে — (ক) authentication ছাড়া route শুধু পর্যালোচিত PUBLIC তালিকায় (নতুন public route যোগ করলে test ফেল করে), (খ) প্রতিটি guarded route token ছাড়া/ভুয়া token-এ `401`, (গ) role-সীমিত route ভুল role-কে `403` দেয় — **body validate করার আগেই**, (ঘ) `/admin/**` সবই role/permission-guarded, `/provider/**` customer-কে ঢুকতে দেয় না। (≈২৮৪টি endpoint)
+
+**Observability:** structured log + `requestId` (আগে থেকেই), `/health/live` ও `/health/ready` (আগে থেকেই), নতুন: optional **Sentry** (`SENTRY_DSN`, PII ছাড়া, `requestId` ট্যাগ)।
+**Performance:** সব list-এ pagination ক্যাপ ১০০ (আগে থেকে); N+1 review — `.map(async …)`/loop-এ query নেই; নতুন index (Phase 12) ও aggregate SQL; Neon-এর জন্য `MIGRATE_DATABASE_URL` (direct) ও pooled `DATABASE_URL`।
+**Docs:** `GET /api/v1/docs` (Swagger UI) + `/openapi.json` — route ও zod schema থেকে **স্বয়ংক্রিয়** (production-এ ডিফল্ট বন্ধ); `npm run docs:generate` → `docs/openapi.json` + `docs/servicehub.postman_collection.json` (CI চেক করে আপ-টু-ডেট কি না)।
+**CI/CD:** `../.github/workflows/backend-ci.yml` (typecheck, খালি DB-তে সব migration, সব test, docs-আপ-টু-ডেট, `npm audit`, হাতে-চালানো `migrate-staging`), `frontends-ci.yml` (দুই frontend-এর typecheck/lint/build); `Dockerfile` (multi-stage, non-root, HEALTHCHECK)।
+**Playbook:** [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — deploy ধাপ, migration নিয়ম, Neon backup/PITR/restore, secret rotation, scale-এর সীমা (SSE → Redis), incident চেকলিস্ট। `.env.example` এখন সম্পূর্ণ (প্রতিটি variable-এর ব্যাখ্যা সহ)।
 
 ## দ্রুত শুরু
 

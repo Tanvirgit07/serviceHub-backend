@@ -10,3 +10,6 @@ process.env.JWT_ACCESS_SECRET = "test-access-secret";
 process.env.JWT_REFRESH_SECRET = "test-refresh-secret";
 process.env.CORS_ORIGINS = "http://localhost:3000,http://localhost:3001";
 process.env.SEED_ADMIN_PASSWORD ??= "Admin@12345";
+// Tests must never reach real third-party services, whatever is in the developer's .env:
+// uploads answer 503 (no Cloudinary), e-mail stays queued (no SMTP).
+for (const key of ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "SMTP_HOST", "SMTP_USER", "SMTP_PASS", "MAIL_FROM"]) process.env[key] = ""; // empty (not deleted): dotenv would refill a missing key from .env

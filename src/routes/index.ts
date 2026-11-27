@@ -25,6 +25,14 @@ import {
 } from "../modules/payments/payments.route.js";
 import { adminReviewsRouter, myReviewsRouter, orderReviewRouter, providerPublicReviewsRouter, providerReviewsRouter, reviewsRouter, serviceReviewsRouter } from "../modules/reviews/reviews.route.js";
 
+import { adminNotificationsRouter, conversationsRouter, myNotificationsRouter, streamRouter } from "../modules/notifications/notifications.route.js";
+
+import { adminCannedRouter, adminDisputesRouter, adminTicketsRouter, disputesRouter, myDisputesRouter, myTicketsRouter, orderDisputeRouter, ticketsRouter } from "../modules/support/support.route.js";
+
+import { adminPlansRouter, adminSubscriptionInvoicesRouter, adminSubscriptionsRouter, providerSubscriptionRouter, publicPlansRouter } from "../modules/subscriptions/subscription.route.js";
+
+import { adminOverviewRouter, adminReportsRouter, providerAnalyticsRouter, providerCrmRouter, providerCustomersRouter } from "../modules/analytics/analytics.route.js";
+
 const router = Router();
 
 router.use("/health", healthRouter);
@@ -37,6 +45,7 @@ router.use("/public/platform", publicPlatformRouter)
 router.use("/categories", publicCategoriesRouter)
 router.use("/providers", providerPublicReviewsRouter)
 router.use("/providers", publicProvidersRouter)
+router.use("/plans", publicPlansRouter)
 router.use("/services", serviceReviewsRouter)
 router.use("/services", serviceSlotsRouter)
 router.use("/services", publicServicesRouter)
@@ -54,6 +63,10 @@ router.use("/order", OrderRouter)
 router.use("/orders", ordersRouter)
 router.use("/orders", orderRefundRouter)
 router.use("/orders", orderReviewRouter)
+router.use("/orders", orderDisputeRouter)
+// Phase 10 — support tickets & disputes
+router.use("/tickets", ticketsRouter)
+router.use("/disputes", disputesRouter)
 router.use("/reviews", reviewsRouter)
 router.use("/payments", paymentsRouter)
 router.use("/b_profile", b_profileRouter)
@@ -76,6 +89,12 @@ router.use("/provider/payout-methods", providerPayoutMethodsRouter)
 router.use("/provider/payouts", providerPayoutsRouter)
 // Phase 8 — reviews
 router.use("/provider/reviews", providerReviewsRouter)
+// Phase 11 — plan & billing
+router.use("/provider/subscription", providerSubscriptionRouter)
+// Phase 12 — customers, CRM & analytics
+router.use("/provider/customers", providerCustomersRouter)
+router.use("/provider/crm", providerCrmRouter)
+router.use("/provider/analytics", providerAnalyticsRouter)
 router.use("/provider", providerRouter)
 
 // Phase 1 — accounts, roles & admin user management
@@ -84,6 +103,12 @@ router.use("/me/orders", myOrdersRouter)
 router.use("/me/payments", myPaymentsRouter)
 router.use("/me/refunds", myRefundsRouter)
 router.use("/me/reviews", myReviewsRouter)
+// Phase 9 — notifications, realtime stream & messages
+router.use("/me/notifications", myNotificationsRouter)
+router.use("/me/tickets", myTicketsRouter)
+router.use("/me/disputes", myDisputesRouter)
+router.use("/me/stream", streamRouter)
+router.use("/conversations", conversationsRouter)
 router.use("/me", meRouter)
 router.use("/admin/customers", adminCustomersRouter)
 router.use("/admin/providers", adminProvidersRouter)
@@ -120,4 +145,22 @@ router.use("/admin/ledger", adminLedgerRouter)
 // Phase 8 — review moderation
 router.use("/admin/reviews", adminReviewsRouter)
 
+// Phase 9 — announcements
+router.use("/admin/notifications", adminNotificationsRouter)
+
+// Phase 12 — platform overview & reports
+router.use("/admin/overview", adminOverviewRouter)
+router.use("/admin/reports", adminReportsRouter)
+
+// Phase 11 — plans, subscriptions & subscription invoices
+router.use("/admin/plans", adminPlansRouter)
+router.use("/admin/subscriptions", adminSubscriptionsRouter)
+router.use("/admin/subscription-invoices", adminSubscriptionInvoicesRouter)
+
+// Phase 10 — support & disputes
+router.use("/admin/tickets", adminTicketsRouter)
+router.use("/admin/canned-replies", adminCannedRouter)
+router.use("/admin/disputes", adminDisputesRouter)
+
 export default router;
+export { router as apiRouter };

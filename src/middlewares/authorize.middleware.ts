@@ -4,7 +4,7 @@ import AppError from "../errors/AppError.js";
 import { Role } from "../generated/prisma/enums.js";
 
 const authorize = (...allowedRoles: Role[]) => {
-  return (req: Request, res: Response, next: NextFunction) => {
+  const guard = (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
       throw new AppError("Authentication required", 401);
     }
@@ -15,6 +15,8 @@ const authorize = (...allowedRoles: Role[]) => {
 
     next();
   };
+  (guard as unknown as { roles: Role[] }).roles = allowedRoles; // read by the route registry
+  return guard;
 };
 
 export default authorize;

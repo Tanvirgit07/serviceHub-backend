@@ -1,0 +1,109 @@
+enum NotificationType {
+  BOOKING
+  PAYMENT
+  MESSAGE
+  REVIEW
+  REFUND
+  SYSTEM
+}
+
+/// One in-app notification. Created by `notify()` (src/modules/notifications) after the thing it talks about has committed.
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String           @default("")
+  /// where the bell / list sends the user, e.g. /account/my-orders/…
+  href      String?
+  /// machine key of what happened (order.confirmed, review.replied …) — also used to de-duplicate
+  event     String           @default("")
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  user      Account          @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// One thread per customer ↔ provider pair (`orderId` is the order the first message was about, context only).
+model Conversation {
+  id                 String    @id @default(uuid())
+  customerId         String
+  providerId         String
+  orderId            String?
+  lastMessageAt      DateTime?
+  lastMessagePreview String    @default("")
+  lastSenderId       String?
+  customerUnread     Int       @default(0)
+  providerUnread     Int       @default(0)
+  createdAt          DateTime  @default(now())
+  customer           Account   @relation("CustomerConversations", fields: [customerId], references: [id], onDelete: Cascade)
+  provider           Account   @relation("ProviderConversations", fields: [providerId], references: [id], onDelete: Cascade)
+  messages           Message[]
+
+  @@unique([customerId, providerId])
+  @@index([customerId, lastMessageAt])
+  @@index([providerId, lastMessageAt])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  senderId       String
+  /// plain text, at most 2000 characters
+  body           String
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         Account      @relation("MessagesSent", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+enum OutboxChannel {
+  EMAIL
+  SMS
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+/// Queue for e-mail / SMS. A worker sends PENDING rows with retry + back-off; rows that keep failing become FAILED.
+model Outbox {
+  id            String        @id @default(uuid())
+  channel       OutboxChannel
+  userId        String?
+  to            String
+  subject       String        @default("")
+  body          String
+  status        OutboxStatus  @default(PENDING)
+  attempts      Int           @default(0)
+  nextAttemptAt DateTime      @default(now())
+  lastError     String?
+  sentAt        DateTime?
+  createdAt     DateTime      @default(now())
+
+  @@index([status, nextAttemptAt])
+  @@index([userId, createdAt])
+}
+
+/// An admin announcement sent to a whole audience.
+model Broadcast {
+  id             String   @id @default(uuid())
+  title          String
+  body           String
+  href           String?
+  /// ALL | CUSTOMERS | PROVIDERS | ADMINS
+  audience       String
+  /// in_app, email
+  channels       String[]
+  recipientCount Int      @default(0)
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+}

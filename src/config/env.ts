@@ -51,11 +51,14 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
 
   const refreshExpiresIn = source.JWT_REFRESH_EXPIRES_IN?.trim() || "1d";
 
+  // Secret rotation: keep the OLD secrets here for one token lifetime so people stay signed in (see src/utils/jwt.ts).
   const jwt = {
     accessSecret,
     accessExpiresIn,
     refreshSecret,
     refreshExpiresIn,
+    accessSecretPrevious: source.JWT_ACCESS_SECRET_PREVIOUS?.trim() || undefined,
+    refreshSecretPrevious: source.JWT_REFRESH_SECRET_PREVIOUS?.trim() || undefined,
   };
 
   // CORS — comma-separated whitelist (website :3000 + admin dashboard :3001 by default).
@@ -82,6 +85,9 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   const rateLimit = {
     windowMs: toPositiveInt(source.AUTH_RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000, "AUTH_RATE_LIMIT_WINDOW_MS"),
     authMax: toPositiveInt(source.AUTH_RATE_LIMIT_MAX, 30, "AUTH_RATE_LIMIT_MAX"),
+    // one ceiling for the whole API per IP (a flood guard, not a quota): the default allows 600 requests per minute
+    apiMax: toPositiveInt(source.API_RATE_LIMIT_MAX, 600, "API_RATE_LIMIT_MAX"),
+    apiWindowMs: toPositiveInt(source.API_RATE_LIMIT_WINDOW_MS, 60 * 1000, "API_RATE_LIMIT_WINDOW_MS"),
   };
 
   // Set TRUST_PROXY=1 when the API runs behind a reverse proxy / load balancer
@@ -104,6 +110,35 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   } else payoutKey = createHash("sha256").update("servicehub-dev-only-payout-key").digest();
   const payments = { gateway, webhookSecret, webhookToleranceSeconds: toPositiveInt(source.PAYMENT_WEBHOOK_TOLERANCE_SECONDS, 300, "PAYMENT_WEBHOOK_TOLERANCE_SECONDS"), payoutEncryptionKey: payoutKey };
 
+  // Notifications (Phase 9). E-mail is optional: without SMTP settings the queue keeps the rows as PENDING and nothing is sent.
+  const adminUrl = (source.ADMIN_URL?.trim() || "http://localhost:3001").replace(/\/+$/, "");
+  const smtp = {
+    host: source.SMTP_HOST?.trim() || "",
+    port: toPositiveInt(source.SMTP_PORT, 587, "SMTP_PORT"),
+    secure: source.SMTP_SECURE?.trim().toLowerCase() === "true",
+    user: source.SMTP_USER?.trim() || "",
+    pass: source.SMTP_PASS?.trim() || "",
+    from: source.MAIL_FROM?.trim() || "",
+  };
+  if (smtp.host && !smtp.from) throw new Error("MAIL_FROM is required when SMTP_HOST is set (e.g. \"ServiceHub <no-reply@yourdomain.com>\")");
+  if (Boolean(smtp.user) !== Boolean(smtp.pass)) throw new Error("Set both SMTP_USER and SMTP_PASS, or neither");
+  const notifications = {
+    smtp,
+    emailEnabled: Boolean(smtp.host),
+    outboxIntervalMs: toPositiveInt(source.OUTBOX_INTERVAL_MS, 15_000, "OUTBOX_INTERVAL_MS"),
+    outboxMaxAttempts: toPositiveInt(source.OUTBOX_MAX_ATTEMPTS, 5, "OUTBOX_MAX_ATTEMPTS"),
+  };
+
+  // Error tracking (optional): set SENTRY_DSN to report unexpected (5xx) errors to Sentry. Nothing is sent without it.
+  const monitoring = { sentryDsn: source.SENTRY_DSN?.trim() || undefined, release: source.APP_RELEASE?.trim() || undefined, docsEnabled: (source.ENABLE_API_DOCS?.trim().toLowerCase() ?? (nodeEnv === "production" ? "false" : "true")) === "true" };
+
+  // Subscriptions (Phase 11): how plan fees are collected. Development defaults to "sandbox" (charges succeed at once);
+  // production defaults to "manual" (an admin confirms each payment) until a real recurring gateway is plugged in.
+  const billing = (source.SUBSCRIPTION_BILLING?.trim().toLowerCase() || (nodeEnv === "production" ? "manual" : "sandbox"));
+  if (!["sandbox", "manual"].includes(billing)) throw new Error('SUBSCRIPTION_BILLING must be "sandbox" or "manual"');
+  if (nodeEnv === "production" && billing === "sandbox") throw new Error('SUBSCRIPTION_BILLING=sandbox is not allowed in production (it would give every plan away for free). Use "manual".');
+  const subscriptions = { billing: billing as "sandbox" | "manual", renewalGraceDays: toPositiveInt(source.SUBSCRIPTION_GRACE_DAYS, 3, "SUBSCRIPTION_GRACE_DAYS") };
+
   return {
     port,
     nodeEnv,
@@ -111,6 +146,10 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
     cloudinary: cloud,
     corsOrigins,
     appUrl,
+    adminUrl,
+    notifications,
+    subscriptions,
+    monitoring,
     rateLimit,
     trustProxy,
     jwt,

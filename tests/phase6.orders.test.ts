@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import { apiClient, createAccount, createAdmin, disconnectDb, hasTestDb } from "./helpers/db.js";
 import { startTestServer } from "./helpers/testApp.js";
+import { roomyFreePlan } from "./helpers/plans.js";
 import { addDays, localParts, weekdayOf, zonedToUtc } from "../src/utils/timezone.js";
 import { ALLOWED_TRANSITIONS, canTransition } from "../src/modules/orders/order.rules.js";
 import { DEFAULT_BUSINESS_SETTINGS, WEEK_DAYS } from "../src/modules/business/business.validation.js";
@@ -19,8 +20,10 @@ const leftPending: string[] = [];
 const PLATFORM = { general: { timezone: TZ }, commission: { platformFee: 5, taxRate: 0 }, booking: { cancellationHours: 24, autoCompleteDays: 3, maxAdvanceDays: 30, requireProviderAccept: true, allowReschedule: true } };
 const applyPlatform = async () => { for (const [g, v] of Object.entries(PLATFORM)) assert.equal((await api.patch(`/admin/settings/${g}`, admin.token, v)).status, 200); };
 
+let restorePlan: () => Promise<void> = async () => {};
 before(async () => {
   if (skip) return;
+  restorePlan = await roomyFreePlan(); // many staff / services per provider in these tests
   server = await startTestServer();
   api = apiClient(server.url);
   admin = await createAdmin("super_admin");
@@ -28,6 +31,7 @@ before(async () => {
 });
 after(async () => {
   if (skip) return;
+  await restorePlan();
   await (await db()).businessProfile.updateMany({ where: { id: { in: leftPending } }, data: { status: "REJECTED" } });
   await applyPlatform();
   await server.close();

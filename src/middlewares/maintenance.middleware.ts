@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import jwt from "jsonwebtoken";
-import { env } from "../config/env.js";
+import { verifyAccessToken } from "../utils/jwt.js";
 import AppError from "../errors/AppError.js";
 import { getSetting } from "../modules/platform/platform.service.js";
 import { stripHtml } from "../utils/sanitizeHtml.js";
@@ -12,7 +11,7 @@ const EXEMPT_PREFIXES = ["/auth", "/health", "/public", "/admin"];
 const isAdminToken = (req: Request) => {
   const [scheme, token] = req.headers.authorization?.split(" ") ?? [];
   if (scheme !== "Bearer" || !token) return false;
-  try { return (jwt.verify(token, env.jwt.accessSecret) as { role?: string }).role === "ADMIN"; } catch { return false; }
+  try { return verifyAccessToken<{ role?: string }>(token).role === "ADMIN"; } catch { return false; }
 };
 
 /**

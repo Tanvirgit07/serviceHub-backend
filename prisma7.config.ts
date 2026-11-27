@@ -10,6 +10,7 @@ export default defineConfig({
   },
 
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Migrations need a DIRECT connection on pooled hosts (Neon: the host without "-pooler"). Set MIGRATE_DATABASE_URL for that; the app itself keeps using DATABASE_URL.
+    url: process.env["MIGRATE_DATABASE_URL"] || process.env["DATABASE_URL"],
   },
 });

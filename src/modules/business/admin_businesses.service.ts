@@ -1,3 +1,4 @@
+import { notifyBusinessDecision } from "./business.notify.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
@@ -104,7 +105,7 @@ const RULES: Record<Decision, { from: Status[]; title: string; tone: "SUCCESS" |
 
 const decide = async (id: string, decision: Decision, actor: { id: string; name: string }, note = "") => {
   const rule = RULES[decision];
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const b = await tx.businessProfile.findUnique({ where: { id }, include: { _count: { select: { documents: true } } } });
     if (!b) throw new AppError("Business not found", 404);
     if (!rule.from.includes(b.status)) throw new AppError(`You cannot ${decision} a business that is ${b.status.toLowerCase()}.`, 409);
@@ -118,6 +119,8 @@ const decide = async (id: string, decision: Decision, actor: { id: string; name:
     await addEvent(tx, id, { title: rule.title, byId: actor.id, byName: actor.name, note, tone: rule.tone });
     return { id, name: b.businessName, ownerId: b.accountId, before: b.status, after: next };
   });
+  await notifyBusinessDecision(decision, result.ownerId, result.name, note);
+  return result;
 };
 
 /* ----------------------------------- notes ----------------------------------- */

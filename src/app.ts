@@ -1,3 +1,4 @@
+import "./docs/install.js"; // FIRST: starts recording every route (API docs + route audit) before any router exists
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -7,7 +8,9 @@ import errorMiddleware from "./middlewares/error.middleware.js";
 import notFoundMiddleware from "./middlewares/notFound.middleware.js";
 import requestId from "./middlewares/requestId.middleware.js";
 import requestLogger from "./middlewares/requestLogger.middleware.js";
-import router from "./routes/index.js";
+import router, { apiRouter } from "./routes/index.js";
+import { createDocsRouter } from "./docs/docs.route.js";
+import { apiRateLimiter } from "./middlewares/rateLimit.middleware.js";
 
 const app = express();
 
@@ -31,7 +34,8 @@ app.get("/", (_req, res) => {
   });
 });
 
-app.use("/api/v1", router);
+app.use("/api/v1", createDocsRouter(apiRouter)); // Swagger UI + openapi.json (off in production unless ENABLE_API_DOCS=true)
+app.use("/api/v1", apiRateLimiter, router);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);

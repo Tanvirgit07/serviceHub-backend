@@ -14,6 +14,7 @@ import { SETTING_DEFAULTS, SETTING_GROUPS } from "../src/modules/platform/settin
 import { SEED_CATEGORIES } from "../src/modules/categories/categories.seed.js";
 import { seedDemoReviews } from "../src/modules/reviews/reviews.seed.js";
 import { seedDemoPayments } from "../src/modules/payments/payments.seed.js";
+import { seedDemoSubscriptions } from "../src/modules/subscriptions/subscriptions.seed.js";
 import { ensureSystemRoles } from "../src/modules/admin_roles/systemRoles.js";
 import { hhmmOf, localParts, zonedToUtc, addDays } from "../src/utils/timezone.js";
 
@@ -200,6 +201,7 @@ const main = async () => {
 
   await seedDemoPayments();
   await seedDemoReviews();
+  await seedDemoSubscriptions();
 
   const [admins, customers, providers] = await Promise.all([
     prisma.account.count({ where: { role: "ADMIN", deletedAt: null } }),

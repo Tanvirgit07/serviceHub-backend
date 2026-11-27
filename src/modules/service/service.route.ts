@@ -21,7 +21,7 @@ export default serviceRouter;
 /** GET /services — the website catalogue (public, only published services of verified businesses). */
 export const publicServicesRouter = Router();
 publicServicesRouter.get("/", c.listPublic);
-publicServicesRouter.get("/:id", validateRequest(v.idParam), c.getPublic);
+publicServicesRouter.get("/:id", optionalAuth, validateRequest(v.idParam), c.getPublic); // optional login: the owner's own visits are not counted as views
 
 /** /provider/services — mounted BEFORE the legacy /provider/:id route. */
 export const providerServicesRouter = Router();

@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import AppError from "../errors/AppError.js";
-import { env } from "../config/env.js";
+import { verifyAccessToken } from "../utils/jwt.js";
 import type { Role } from "../generated/prisma/enums.js";
 
 const authMiddleware = (
@@ -25,14 +25,7 @@ const authMiddleware = (
 
   try {
     // 3. Verify access token
-    const decoded = jwt.verify(
-      token,
-      env.jwt.accessSecret,
-    ) as {
-      id: string;
-      email: string;
-      role: Role;
-    };
+    const decoded = verifyAccessToken<{ id: string; email: string; role: Role }>(token);
 
     // 4. Attach authenticated user to request
     req.user = decoded;
@@ -49,5 +42,8 @@ const authMiddleware = (
     throw new AppError("Authentication failed", 401);
   }
 };
+
+/** marker read by the route registry (API docs + the automated route audit) */
+(authMiddleware as unknown as { guard: string }).guard = "auth";
 
 export default authMiddleware;

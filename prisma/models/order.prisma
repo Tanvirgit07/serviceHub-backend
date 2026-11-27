@@ -89,8 +89,12 @@ model Order {
   reschedules      RescheduleRequest[]
   payments         Payment[]
   review           Review?
+  dispute          Dispute?
+  tickets          Ticket[]
 
   @@index([customerId, createdAt])
+  @@index([providerId, createdAt])
+  @@index([createdAt])
   @@index([providerId, status, scheduledAt])
   @@index([status, createdAt])
   @@index([scheduledAt])

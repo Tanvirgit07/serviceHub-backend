@@ -150,14 +150,20 @@ test("staff: the last active Super Admin cannot be demoted, deactivated or delet
   const roles = (await api.get("/admin/roles", boss.token)).json.data as { id: string; key: string }[];
   const supportRole = roles.find((r) => r.key === "support")!;
 
-  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, manager.token, { status: "INACTIVE" })).status, 409);
-  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, manager.token, { roleId: supportRole.id })).status, 409);
-  assert.equal((await api.del(`/admin/staff/${boss.account.id}`, manager.token)).status, 409);
+  // Phase 13: somebody who holds less power than a Super Admin can't touch one at all (403 — stronger than the old 409 "last super admin" guard)
+  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, manager.token, { status: "INACTIVE" })).status, 403);
+  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, manager.token, { roleId: supportRole.id })).status, 403);
+  assert.equal((await api.del(`/admin/staff/${boss.account.id}`, manager.token)).status, 403);
+  // …and nobody can change their own role or status either
+  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, boss.token, { status: "INACTIVE" })).status, 403);
+  assert.equal((await api.del(`/admin/staff/${boss.account.id}`, boss.token)).status, 403);
+  assert.equal((await prisma.account.findUniqueOrThrow({ where: { id: boss.account.id } })).status, "ACTIVE");
 
-  // with a second active super admin, one of them may be deactivated (the other stays), but not both
+  // a Super Admin can manage another Super Admin, and the platform keeps at least one active (the service-level guard)
   const other = await createAdmin("super_admin");
-  assert.equal((await api.patch(`/admin/staff/${other.account.id}`, manager.token, { status: "INACTIVE" })).status, 200);
-  assert.equal((await api.patch(`/admin/staff/${boss.account.id}`, manager.token, { status: "INACTIVE" })).status, 409, "boss is the last active one again");
+  assert.equal((await api.patch(`/admin/staff/${other.account.id}`, boss.token, { status: "INACTIVE" })).status, 200);
+  const { adminStaffService } = await import("../src/modules/admin_staff/admin_staff.service.js");
+  await assert.rejects(() => adminStaffService.update(boss.account.id, { status: "INACTIVE" } as never, other.account.id), /last active Super Admin/, "defence in depth: even a direct service call refuses");
 });
 
 test("staff: deactivating a member revokes their sessions and blocks the admin console", { skip }, async () => {

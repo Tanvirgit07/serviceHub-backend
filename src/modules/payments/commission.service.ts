@@ -6,10 +6,11 @@ import { stripHtml } from "../../utils/sanitizeHtml.js";
 import { dayRangeUtc } from "../../utils/timezone.js";
 import { getSetting } from "../platform/platform.service.js";
 import { num, toCents } from "./money.js";
+import { getEffectivePlan } from "../subscriptions/plan.shared.js";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 export type CommissionSource = "provider_category_rule" | "provider_rule" | "category_rule" | "category" | "default";
-export interface ResolvedCommission { rate: number; source: CommissionSource; ruleId: string | null }
+export interface ResolvedCommission { rate: number; source: CommissionSource; ruleId: string | null; /** percentage points the provider's subscription plan took off `rate` (0 / absent = none) */ planDiscount?: number }
 
 const activeAt = (at: Date): Prisma.CommissionRuleWhereInput => ({
   active: true, AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: at } }] }, { OR: [{ endsAt: null }, { endsAt: { gt: at } }] }],
@@ -20,6 +21,14 @@ const activeAt = (at: Date): Prisma.CommissionRuleWhereInput => ({
  * rule(provider+category) ▶ rule(provider) ▶ rule(category) ▶ Category.commissionRate ▶ Settings → Commission default.
  */
 export const resolveCommission = async (categoryId?: string | null, providerId?: string | null, at = new Date(), db: Db = prisma): Promise<ResolvedCommission> => {
+  const base = await resolveBaseCommission(categoryId, providerId, at, db);
+  // Phase 11: a paid plan takes points off the platform / category rate. A rate negotiated for this provider by name is left alone (no stacking).
+  if (!providerId || base.source === "provider_rule" || base.source === "provider_category_rule") return base;
+  const discount = Number((await getEffectivePlan(providerId, at)).commissionDiscount);
+  return discount > 0 ? { ...base, rate: Math.max(0, Math.round((base.rate - discount) * 100) / 100), planDiscount: discount } : base;
+};
+
+const resolveBaseCommission = async (categoryId?: string | null, providerId?: string | null, at = new Date(), db: Db = prisma): Promise<ResolvedCommission> => {
   const scopes: { source: CommissionSource; where: Prisma.CommissionRuleWhereInput }[] = [];
   if (providerId && categoryId) scopes.push({ source: "provider_category_rule", where: { providerId, categoryId } });
   if (providerId) scopes.push({ source: "provider_rule", where: { providerId, categoryId: null } });

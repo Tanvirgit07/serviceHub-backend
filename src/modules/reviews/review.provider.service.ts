@@ -93,6 +93,7 @@ const report = async (providerId: string, id: string, reason: string) => {
     await tx.reviewReport.create({ data: { reviewId: id, reporterId: providerId, reporterRole: "PROVIDER", reason } });
     await tx.review.update({ where: { id }, data: { reportedReason: reason } });
   });
+  await notifyReview("review.reported", await prisma.review.findUniqueOrThrow({ where: { id } }));
   return load(providerId, id);
 };
 

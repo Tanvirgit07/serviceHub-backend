@@ -423,9 +423,9 @@ Base URL used by the frontends: `http://localhost:5000/api/v1`.
 | 5 Services & moderation | ☑ | ☑ (behind flags — see README) | ☑ (94 tests, incl. DB tests) |
 | 6 Orders & bookings | ☑ | ☑ (behind flags — see README) | ☑ (116 tests, incl. DB tests) |
 | 7 Payments & payouts | ☑ | ☑ (behind flags — see README) | ☑ (141 tests, incl. DB tests) |
-| 8 Reviews | ☑ | ☐ | ☑ (152 tests, incl. DB tests) |
-| 9 Notifications & messages | ☐ | ☐ | ☐ |
-| 10 Support & disputes | ☐ | ☐ | ☐ |
-| 11 Subscriptions | ☐ | ☐ | ☐ |
-| 12 CRM, analytics & reports | ☐ | ☐ | ☐ |
-| 13 Hardening & deployment | ☐ | — | ☐ |
+| 8 Reviews | ☑ | ☑ (behind flags — see README) | ☑ (152 tests, incl. DB tests) |
+| 9 Notifications & messages | ☑ | ☑ (behind flags — see README) | ☑ (164 tests, incl. DB tests) |
+| 10 Support & disputes | ☑ | ☑ (behind flags — see README) | ☑ (170 tests, incl. DB tests) |
+| 11 Subscriptions | ☑ | ☑ (behind flags — see README) | ☑ (180 tests, incl. DB tests) |
+| 12 CRM, analytics & reports | ☑ | ☑ (behind flags — see README) | ☑ (187 tests, incl. DB tests) |
+| 13 Hardening & deployment | ☑ | — | ☑ (route audit + hardening tests, incl. DB tests) |

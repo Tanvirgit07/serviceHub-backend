@@ -8,8 +8,8 @@ import { can, SUPER_ADMIN_KEY, type ActionName, type ModuleName } from "../modul
  * Permissions are read from the database on every request, so role edits and deactivations apply
  * immediately. The super admin role bypasses the matrix.
  */
-const requirePermission = (module: ModuleName, action: ActionName) =>
-  async (req: Request, _res: Response, next: NextFunction) => {
+const requirePermission = (module: ModuleName, action: ActionName) => {
+  const guard = async (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) throw new AppError("Authentication required", 401);
 
     const account = await prisma.account.findUnique({
@@ -25,5 +25,8 @@ const requirePermission = (module: ModuleName, action: ActionName) =>
 
     next();
   };
+  (guard as unknown as { permission: { module: ModuleName; action: ActionName } }).permission = { module, action }; // read by the route registry
+  return guard;
+};
 
 export default requirePermission;

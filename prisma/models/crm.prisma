@@ -1,0 +1,60 @@
+/// One row per (service, anonymous viewer, day): a lightweight "unique daily viewer" counter for provider analytics.
+/// `viewerKey` is a salted hash of the signed-in user id or of IP + browser — never the raw value.
+model ServiceView {
+  id         String   @id @default(uuid())
+  serviceId  String
+  providerId String
+  viewerKey  String
+  /// calendar day (UTC) of the view
+  viewDate   DateTime @db.Date
+  createdAt  DateTime @default(now())
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, viewerKey, viewDate])
+  @@index([providerId, createdAt])
+  @@index([serviceId, createdAt])
+}
+
+/// A provider's private note about one of their customers. Only the provider who wrote it ever sees it.
+model CustomerNote {
+  id         String   @id @default(uuid())
+  providerId String
+  customerId String
+  /// plain text, at most 2000 characters
+  text       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([providerId, customerId, createdAt])
+}
+
+enum FollowUpStatus {
+  OPEN
+  DONE
+}
+
+model FollowUp {
+  id         String         @id @default(uuid())
+  providerId String
+  customerId String
+  dueAt      DateTime
+  /// plain text, at most 500 characters
+  note       String
+  status     FollowUpStatus @default(OPEN)
+  doneAt     DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([providerId, status, dueAt])
+  @@index([providerId, customerId])
+}
+
+model CustomerTag {
+  id         String   @id @default(uuid())
+  providerId String
+  customerId String
+  tag        String
+  createdAt  DateTime @default(now())
+
+  @@unique([providerId, customerId, tag])
+  @@index([providerId, customerId])
+}

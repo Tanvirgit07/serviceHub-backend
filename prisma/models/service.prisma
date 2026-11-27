@@ -55,6 +55,7 @@ model Service {
   favorites     Favorite[]
   notes         ModerationNote[]
   reviews       Review[]
+  views         ServiceView[]
 
   @@index([categoryId])
   @@index([providerId, deletedAt])

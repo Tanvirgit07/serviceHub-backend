@@ -1,4 +1,6 @@
 import bcrypt from "bcryptjs";
+import { enqueueEmail } from "../notifications/outbox.js";
+import { verifyRefreshToken } from "../../utils/jwt.js";
 import jwt from "jsonwebtoken";
 import { prisma } from "../../config/prisma.js";
 import { env } from "../../config/env.js";
@@ -57,7 +59,7 @@ const signin = (dto: SigninDto) => authenticate(dto, "public");
 const adminSignin = (dto: SigninDto) => authenticate(dto, "admin");
 
 const refreshAccessToken = async (refreshToken: RefreshTokenDto["refreshToken"]) => {
-  const decoded = jwt.verify(refreshToken, env.jwt.refreshSecret) as { id: string; sessionId: string };
+  const decoded = verifyRefreshToken(refreshToken);
 
   const session = await prisma.refreshSession.findUnique({ where: { id: decoded.sessionId }, include: { account: true } });
   if (!session) throw new AppError("Invalid refresh session", 401);
@@ -71,13 +73,13 @@ const refreshAccessToken = async (refreshToken: RefreshTokenDto["refreshToken"])
   const accessToken = jwt.sign(
     { id: session.account.id, email: session.account.email, role: session.account.role },
     env.jwt.accessSecret,
-    { expiresIn: env.jwt.accessExpiresIn as jwt.SignOptions["expiresIn"] },
+    { expiresIn: env.jwt.accessExpiresIn as jwt.SignOptions["expiresIn"], algorithm: "HS256" },
   );
   return { accessToken };
 };
 
 const logout = async (refreshToken: RefreshTokenDto["refreshToken"]) => {
-  const decoded = jwt.verify(refreshToken, env.jwt.refreshSecret) as { id: string; sessionId: string };
+  const decoded = verifyRefreshToken(refreshToken);
   const session = await prisma.refreshSession.findUnique({ where: { id: decoded.sessionId } });
   if (!session) throw new AppError("Invalid refresh session", 401);
   await prisma.refreshSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
@@ -98,7 +100,11 @@ const forgotPassword = async ({ email }: ForgotPasswordDto) => {
       devToken = token;
       logger.info("Password reset link generated (development only)", { accountId: account.id, link: resetLink(token) });
     }
-    // Phase 9: send `resetLink(token)` by e-mail here.
+    // the e-mail goes through the outbox (retry + back-off); without SMTP settings it waits there, so a missing mail setup never breaks the request
+    await enqueueEmail({
+      userId: account.id, to: account.email, subject: "Reset your ServiceHub password",
+      body: `Hi ${account.name},\n\nSomebody asked to reset the password of your ServiceHub account. Open this link within 60 minutes to choose a new one:\n\n${resetLink(token)}\n\nIf this wasn't you, ignore this e-mail — your password stays as it is.\n\n— ServiceHub`,
+    }).catch((e) => logger.warn("reset e-mail not queued", { error: e instanceof Error ? e.message : "unknown" }));
   }
 
   return env.nodeEnv === "production" ? null : { devResetToken: devToken ?? null };

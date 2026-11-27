@@ -1,4 +1,5 @@
 import { prisma } from "../../config/prisma.js";
+import { sanitizeHtml } from "../../utils/sanitizeHtml.js";
 import type { CreateBusinessProfileDto, UpdateBusinessProfileDto } from "./b_profile.validation.js";
 
 // manually লেখা interface সরানো হয়েছে — Zod-inferred DTO type ব্যবহার করা হচ্ছে
@@ -25,16 +26,17 @@ const createBusinessProfile = async (
     create: {
       accountId: payload.accountId,
       businessName: payload.data.businessName,
-      description: payload.data.description,
+      description: payload.data.description === undefined ? undefined : sanitizeHtml(payload.data.description), // rich text: sanitized on write
       phone: payload.data.phone,
       address: payload.data.address,
     },
     update: {
       businessName: payload.data.businessName,
-      description: payload.data.description,
+      description: payload.data.description === undefined ? undefined : sanitizeHtml(payload.data.description), // rich text: sanitized on write
       phone: payload.data.phone,
       address: payload.data.address,
     },
+    omit: { adminNote: true, adminNoteUpdatedAt: true }, // the internal admin note is never shown to the owner
     include: {
       account: {
         select: {
@@ -55,6 +57,7 @@ const getMyBusinessProfile = async (accountId: string) => {
     where: {
       accountId,
     },
+    omit: { adminNote: true, adminNoteUpdatedAt: true }, // the internal admin note is never shown to the owner
     include: {
       account: {
         select: {
@@ -80,13 +83,15 @@ const updateMyBusinessProfile = async (
     create: {
       accountId: payload.accountId,
       businessName: payload.data.businessName || "My Business",
-      description: payload.data.description || "",
+      description: sanitizeHtml(payload.data.description || ""),
       phone: payload.data.phone || "",
       address: payload.data.address || "",
     },
     update: {
       ...payload.data,
+      ...(payload.data.description === undefined ? {} : { description: sanitizeHtml(payload.data.description) }),
     },
+    omit: { adminNote: true, adminNoteUpdatedAt: true }, // the internal admin note is never shown to the owner
     include: {
       account: {
         select: {

@@ -6,6 +6,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import AppError from "../errors/AppError.js";
 import { ZodError } from "zod";
 import { env } from "../config/env.js";
+import { reportError } from "../config/monitoring.js";
 
 const errorMiddleware: ErrorRequestHandler = (
   err,
@@ -59,6 +60,13 @@ const errorMiddleware: ErrorRequestHandler = (
       default:
         message = "Invalid file upload request";
     }
+  } else if ((err as { type?: string })?.type === "entity.too.large") {
+    statusCode = 413;
+    message = "Request body is too large";
+  } else if (typeof (err as { type?: string })?.type === "string" && /^(encoding|charset)\.unsupported$|^request\.(aborted|size\.invalid)$|^stream\.encoding\.set$/.test((err as { type: string }).type)) {
+    // body-parser problems that are the client's fault
+    statusCode = Number((err as { status?: number }).status) >= 400 && Number((err as { status?: number }).status) < 500 ? Number((err as { status?: number }).status) : 400;
+    message = "The request body could not be read";
   } else if (
     err instanceof SyntaxError &&
     "type" in err &&
@@ -94,6 +102,7 @@ const errorMiddleware: ErrorRequestHandler = (
   if (statusCode >= 500) {
     // The full error object (stack, query details) is only printed outside production.
     if (env.nodeEnv !== "production") console.error("Unhandled request error:", err);
+    reportError(err, { requestId: req.id, method: req.method, path: req.originalUrl.split("?")[0] });
     logger.error("Unhandled request error", {
       requestId: req.id,
       errorType: err instanceof Error ? err.name : "UnknownError",

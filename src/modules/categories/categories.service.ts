@@ -208,7 +208,7 @@ const reviewRequest = async (id: string, reviewerId: string, input: { decision: 
       let slug = slugify(name);
       for (let i = 2; await tx.category.findFirst({ where: { slug }, select: { id: true } }); i++) slug = `${slugify(name)}-${i}`;
       const max = (await tx.category.aggregate({ _max: { sortOrder: true } }))._max.sortOrder ?? -1;
-      category = await tx.category.create({ data: { name, slug, description: "", status: "ACTIVE", sortOrder: max + 1 }, include });
+      category = await tx.category.create({ data: { name, slug, description: req.reason ?? "", status: "ACTIVE", sortOrder: max + 1 }, include });
     }
     const row = await tx.categoryRequest.update({
       where: { id }, include: requestInclude,

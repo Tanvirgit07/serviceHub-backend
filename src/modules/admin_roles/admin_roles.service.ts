@@ -1,4 +1,5 @@
 import { prisma } from "../../config/prisma.js";
+import { assertCanGrant } from "./grant.js";
 import AppError from "../../errors/AppError.js";
 import { normalizePermissions, SUPER_ADMIN_KEY } from "./permissions.js";
 import type { CreateRoleDto, UpdateRoleDto } from "./admin_roles.validation.js";
@@ -31,13 +32,14 @@ const getById = async (id: string) => {
   return toDto(role);
 };
 
-const create = async (dto: CreateRoleDto) => {
+const create = async (dto: CreateRoleDto, actorId: string) => {
   let permissions = normalizePermissions(dto.permissions);
   if (dto.copyFromId) {
     const source = await prisma.adminRole.findUnique({ where: { id: dto.copyFromId } });
     if (!source) throw new AppError("The role to copy from was not found", 404);
     permissions = normalizePermissions(source.permissions);
   }
+  await assertCanGrant(actorId, permissions);
   const key = slugify(dto.name);
   if (!key) throw new AppError("Role name must contain letters or numbers", 400);
   if (await prisma.adminRole.findFirst({ where: { OR: [{ key }, { name: { equals: dto.name, mode: "insensitive" } }] } })) {
@@ -47,7 +49,7 @@ const create = async (dto: CreateRoleDto) => {
   return toDto(role);
 };
 
-const update = async (id: string, dto: UpdateRoleDto) => {
+const update = async (id: string, dto: UpdateRoleDto, actorId: string) => {
   const role = await prisma.adminRole.findUnique({ where: { id } });
   if (!role) throw new AppError("Role not found", 404);
   if (role.key === SUPER_ADMIN_KEY && (dto.permissions || dto.name)) throw new AppError("The Super Admin role cannot be modified", 403);
@@ -55,6 +57,7 @@ const update = async (id: string, dto: UpdateRoleDto) => {
   if (dto.name && dto.name.toLowerCase() !== role.name.toLowerCase()) {
     if (await prisma.adminRole.findFirst({ where: { name: { equals: dto.name, mode: "insensitive" }, id: { not: id } } })) throw new AppError("A role with this name already exists", 409);
   }
+  if (dto.permissions) await assertCanGrant(actorId, mergeDeep(role.permissions, dto.permissions));
   const updated = await prisma.adminRole.update({
     where: { id },
     data: {

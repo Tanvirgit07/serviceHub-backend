@@ -1,3 +1,4 @@
+import { notifyRefundDecided, notifyRefundRequested } from "./payment.notify.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import type { OrderActor, RefundStatus } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/prisma.js";
@@ -42,6 +43,7 @@ const request = async (actor: { id: string; role: OrderActor }, orderId: string,
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new AppError("A refund request for this order is already being reviewed", 409);
     throw e;
   });
+  await notifyRefundRequested(created.id);
   return toRefundDto(created);
 };
 
@@ -158,6 +160,7 @@ const approve = async (adminId: string, id: string, note: string): Promise<Appro
     const transactionId = await applyRefund(tx, payment.id, id, toCents(row.amount));
     await tx.refund.update({ where: { id }, data: { ledgerTransactionId: transactionId } });
   });
+  await notifyRefundDecided(id, "PROCESSED");
   return { ok: true, number: row.number, before: { status: row.status }, after: { status: "PROCESSED", amount: num(row.amount), gatewayRef }, refund: await get(id) };
 };
 
@@ -165,6 +168,7 @@ const reject = async (adminId: string, id: string, note: string) => {
   const row = await getRow(id);
   const res = await prisma.refund.updateMany({ where: { id, status: "REQUESTED" }, data: { status: "REJECTED", decidedById: adminId, decidedAt: new Date(), decisionNote: stripHtml(note).trim() } });
   if (res.count !== 1) throw new AppError(`A refund that is ${row.status.toLowerCase()} cannot be rejected`, 409);
+  await notifyRefundDecided(id, "REJECTED");
   return { number: row.number, before: { status: row.status }, after: { status: "REJECTED" as const, decisionNote: stripHtml(note).trim() }, refund: await get(id) };
 };
 

@@ -49,6 +49,24 @@ export const SETTING_SCHEMAS = {
     flaggedKeywords: z.array(z.string().trim().toLowerCase().min(2).max(40)).max(100).transform((v) => [...new Set(v)]),
     autoFlag: z.boolean(),
   }).strict(),
+  crm: z.object({
+    /** lifetime spend at or above this makes a customer VIP */
+    vipSpend: z.number().min(1).max(10_000_000),
+    /** a customer whose first (and only) order is this recent is NEW */
+    newDays: int(1, 365),
+    /** no order for this many days = AT_RISK */
+    atRiskDays: int(1, 730),
+    /** no order for this many days = LAPSED */
+    lapsedDays: int(2, 1460),
+  }).strict().refine((v) => v.lapsedDays > v.atRiskDays, { message: "Lapsed days must be greater than at-risk days", path: ["lapsedDays"] }),
+  support: z.object({
+    /** hours until a new ticket needs its first staff reply, by priority */
+    ticketSlaHours: z.object({ LOW: int(1, 24 * 30), MEDIUM: int(1, 24 * 30), HIGH: int(1, 24 * 30), URGENT: int(1, 24 * 30) }).strict(),
+    /** hours until a new dispute needs a staff decision */
+    disputeSlaHours: int(1, 24 * 30),
+    /** how long after an order ends a dispute can still be opened */
+    disputeWindowDays: int(1, 365),
+  }).strict(),
   maintenance: z.object({
     enabled: z.boolean(),
     // Written by a rich-text editor → sanitize on WRITE.
@@ -68,6 +86,8 @@ export const SETTING_DEFAULTS: Settings = {
   notifications: { orderEmail: true, orderSms: false, payoutEmail: true, disputeEmail: true, marketing: false, weeklyReport: true },
   security: { require2fa: true, sessionMinutes: 120, minPasswordLength: 10, requireSymbols: true, lockoutAttempts: 5 },
   reviews: { editWindowDays: 7, flaggedKeywords: ["scam", "fraud", "fake", "spam", "stolen", "cheat", "idiot", "stupid"], autoFlag: true },
+  crm: { vipSpend: 180, newDays: 60, atRiskDays: 30, lapsedDays: 90 },
+  support: { ticketSlaHours: { LOW: 72, MEDIUM: 48, HIGH: 24, URGENT: 4 }, disputeSlaHours: 72, disputeWindowDays: 14 },
   maintenance: { enabled: false, message: "We are performing scheduled maintenance and will be back shortly." },
 };
 

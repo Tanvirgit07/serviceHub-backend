@@ -1,0 +1,110 @@
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum InvoiceStatus {
+  PAID
+  PENDING
+  FAILED
+  VOID
+}
+
+/// A plan a provider can be on. Exactly one plan is the default (free) plan: providers without a paid subscription are on it.
+model Plan {
+  id                 String         @id @default(uuid())
+  /// url-safe name, e.g. free / pro / business
+  key                String         @unique
+  name               String         @unique
+  /// sanitized HTML
+  description        String         @default("")
+  monthlyPrice       Decimal        @default(0) @db.Decimal(10, 2)
+  yearlyPrice        Decimal        @default(0) @db.Decimal(10, 2)
+  /// percentage points taken off the platform commission rate (not stacked on special provider deals)
+  commissionDiscount Decimal        @default(0) @db.Decimal(4, 2)
+  maxServices        Int
+  maxStaff           Int
+  features           String[]
+  /// free trial length for a provider's first paid plan (0 = none)
+  trialDays          Int            @default(0)
+  isActive           Boolean        @default(true)
+  isPopular          Boolean        @default(false)
+  /// the plan everybody starts on and falls back to
+  isDefault          Boolean        @default(false)
+  sortOrder          Int            @default(0)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  subscriptions      Subscription[] @relation("SubscriptionPlan")
+  pendingFor         Subscription[] @relation("SubscriptionPendingPlan")
+}
+
+/// One paid subscription per provider. Providers without a row (or whose row is EXPIRED / CANCELLED and past its period) are on the default plan.
+model Subscription {
+  id                  String                @id @default(uuid())
+  /// SUB-900, … (Postgres sequence)
+  number              String                @unique @default(dbgenerated("('SUB-'::text || nextval('subscription_number_seq'::regclass))"))
+  providerId          String                @unique
+  planId              String
+  status              SubscriptionStatus
+  interval            BillingInterval       @default(MONTHLY)
+  startedAt           DateTime              @default(now())
+  currentPeriodStart  DateTime
+  currentPeriodEnd    DateTime
+  trialEndsAt         DateTime?
+  /// the provider asked to stop at the end of the paid period
+  cancelAtPeriodEnd   Boolean               @default(false)
+  cancelledAt         DateTime?
+  cancelReason        String?
+  /// a downgrade that starts at the next renewal
+  pendingPlanId       String?
+  pendingInterval     BillingInterval?
+  /// the provider already used a free trial (only one per provider, ever)
+  trialUsed           Boolean               @default(false)
+  /// the "trial ends soon" reminder went out for this trial
+  trialReminderSentAt DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  provider            Account               @relation("ProviderSubscription", fields: [providerId], references: [id])
+  plan                Plan                  @relation("SubscriptionPlan", fields: [planId], references: [id])
+  pendingPlan         Plan?                 @relation("SubscriptionPendingPlan", fields: [pendingPlanId], references: [id])
+  invoices            SubscriptionInvoice[]
+
+  @@index([status, currentPeriodEnd])
+  @@index([planId, status])
+}
+
+model SubscriptionInvoice {
+  id             String          @id @default(uuid())
+  /// INV-30001, … (Postgres sequence)
+  number         String          @unique @default(dbgenerated("('INV-'::text || nextval('subscription_invoice_seq'::regclass))"))
+  subscriptionId String
+  providerId     String
+  /// snapshots: the plan may be renamed or repriced later
+  planId         String
+  planName       String
+  interval       BillingInterval
+  amount         Decimal         @db.Decimal(10, 2)
+  /// credit for the unused part of the previous plan (already subtracted from `amount`)
+  credit         Decimal         @default(0) @db.Decimal(10, 2)
+  currency       String
+  status         InvoiceStatus
+  periodStart    DateTime
+  periodEnd      DateTime
+  paidAt         DateTime?
+  /// gateway / bank reference
+  reference      String?
+  note           String?
+  createdAt      DateTime        @default(now())
+  subscription   Subscription    @relation(fields: [subscriptionId], references: [id])
+
+  @@index([providerId, createdAt])
+  @@index([status, createdAt])
+  @@index([subscriptionId, createdAt])
+}

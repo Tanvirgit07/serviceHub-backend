@@ -1,3 +1,4 @@
+import { notifyPaymentEvent } from "./payment.notify.js";
 import type { IncomingHttpHeaders } from "node:http";
 import { Prisma } from "../../generated/prisma/client.js";
 import type { PaymentMethod } from "../../generated/prisma/enums.js";
@@ -125,7 +126,7 @@ const processWebhook = async (rawBody: Buffer | undefined, headers: IncomingHttp
   // The event can overtake our own commit of the payment: answer without recording it, so the redelivery is applied.
   if (!known) return { outcome: "deferred", note: "Unknown payment — retry later" };
 
-  return prisma.$transaction(async (tx): Promise<WebhookResult> => {
+  const result = await prisma.$transaction(async (tx): Promise<WebhookResult> => {
     const inserted = await tx.paymentEvent.createMany({
       data: [{ eventId: event.id, gateway: gateway.name, type: event.type, paymentId: event.paymentId, outcome: "PROCESSED", occurredAt: event.occurredAt, payload: JSON.parse(rawBody.toString("utf8")) as Prisma.InputJsonValue }],
       skipDuplicates: true,
@@ -151,6 +152,8 @@ const processWebhook = async (rawBody: Buffer | undefined, headers: IncomingHttp
         return finish(false, "Refunds are confirmed synchronously when approved");
     }
   });
+  if (result.outcome === "processed") await notifyPaymentEvent(event.paymentId, event.type); // after the commit; never throws
+  return result;
 };
 
 /**

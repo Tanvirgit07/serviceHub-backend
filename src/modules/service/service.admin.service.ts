@@ -1,3 +1,4 @@
+import { notifyServiceDecision } from "./service.notify.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import type { ServiceFlagType, ServiceStatus } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/prisma.js";
@@ -180,8 +181,8 @@ interface Actor { id: string; name: string }
 
 const decide = async (id: string, decision: Decision, actor: Actor, reason = "") => {
   const rule = TRANSITIONS[decision];
-  return prisma.$transaction(async (tx) => {
-    const s = await tx.service.findFirst({ where: { id, deletedAt: null }, select: { id: true, title: true, status: true, isFeatured: true, provider: { select: { businessProfile: { select: { status: true } } } } } });
+  const result = await prisma.$transaction(async (tx) => {
+    const s = await tx.service.findFirst({ where: { id, deletedAt: null }, select: { id: true, title: true, status: true, isFeatured: true, providerId: true, provider: { select: { businessProfile: { select: { status: true } } } } } });
     if (!s) throw new AppError("Service not found", 404);
     if (!rule.from.includes(s.status)) throw new AppError(`You cannot ${decision.replace("_", " ")} a service that is ${s.status.toLowerCase().replace("_", " ")}.`, 409);
     if (decision === "approve" && s.provider.businessProfile?.status !== "VERIFIED") throw new AppError("The business is not verified, so its services cannot be published yet.", 409);
@@ -193,8 +194,10 @@ const decide = async (id: string, decision: Decision, actor: Actor, reason = "")
     });
     if (moved.count !== 1) throw new AppError("This service was just changed by someone else. Reload and try again.", 409);
     await tx.moderationNote.create({ data: { serviceId: id, authorId: actor.id, authorName: actor.name, action: decision, note: reason } });
-    return { id, title: s.title, before: { status: s.status, isFeatured: s.isFeatured }, after: { status: rule.to, isFeatured: rule.to === "PUBLISHED" ? s.isFeatured : false } };
+    return { id, title: s.title, providerId: s.providerId, before: { status: s.status, isFeatured: s.isFeatured }, after: { status: rule.to, isFeatured: rule.to === "PUBLISHED" ? s.isFeatured : false } };
   });
+  await notifyServiceDecision(decision, result.providerId, id, result.title, reason);
+  return result;
 };
 
 /** Featuring is not a status change: only PUBLISHED services can be featured; omit `featured` to toggle. */

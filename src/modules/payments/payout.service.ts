@@ -1,3 +1,4 @@
+import { notifyPayoutDecided, notifyPayoutRequested } from "./payment.notify.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import type { PayoutStatus } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/prisma.js";
@@ -120,6 +121,7 @@ const request = async (providerId: string, input: { amount: number; methodId: st
       include,
     });
   });
+  await notifyPayoutRequested(row.id);
   return toDto(row);
 };
 
@@ -153,6 +155,7 @@ const claim = async (tx: Tx, row: Row, to: PayoutStatus, data: Prisma.PayoutUpda
 const decide = async (adminId: string, id: string, decision: Exclude<Decision, "pay">, note: string) => {
   const before = await getRow(id);
   await prisma.$transaction((tx) => claim(tx, before, TARGET[decision], { decidedById: adminId, decidedAt: new Date(), decisionNote: stripHtml(note).trim() }));
+  await notifyPayoutDecided(id, TARGET[decision] as "APPROVED" | "REJECTED");
   return { number: before.number, before: { status: before.status }, after: { status: TARGET[decision], decisionNote: stripHtml(note).trim() }, payout: await adminGet(id) };
 };
 
@@ -171,6 +174,7 @@ const markPaid = async (adminId: string, id: string, reference: string) => {
     });
     await tx.payout.update({ where: { id }, data: { ledgerTransactionId: transactionId } });
   });
+  await notifyPayoutDecided(id, "PAID");
   return { number: before.number, before: { status: before.status }, after: { status: "PAID" as const, reference }, payout: await adminGet(id) };
 };
 

@@ -36,3 +36,15 @@ test("required settings still fail fast", () => {
   assert.throws(() => parseEnv({ ...base, DATABASE_URL: "" } as NodeJS.ProcessEnv), /DATABASE_URL/);
   assert.throws(() => parseEnv({ ...base, JWT_ACCESS_SECRET: "" } as NodeJS.ProcessEnv), /JWT_ACCESS_SECRET/);
 });
+
+test("notifications: e-mail is optional, and half-configured settings fail at start-up", () => {
+  const off = parse().notifications;
+  assert.equal(off.emailEnabled, false);
+  const on = parse({ SMTP_HOST: "smtp.example.com", SMTP_PORT: "465", SMTP_SECURE: "true", SMTP_USER: "u", SMTP_PASS: "p", MAIL_FROM: "ServiceHub <no-reply@example.com>" }).notifications;
+  assert.equal(on.emailEnabled, true);
+  assert.equal(on.smtp.port, 465);
+  assert.equal(on.smtp.secure, true);
+  assert.throws(() => parse({ SMTP_HOST: "smtp.example.com" }), /MAIL_FROM is required/);
+  assert.throws(() => parse({ SMTP_HOST: "smtp.example.com", MAIL_FROM: "a@b.c", SMTP_USER: "u" }), /SMTP_USER and SMTP_PASS/);
+  assert.throws(() => parse({ OUTBOX_INTERVAL_MS: "0" }), /positive integer/);
+});

@@ -1,3 +1,5 @@
+import { notifyServiceSubmitted } from "./service.notify.js";
+import { assertWithinPlan } from "../subscriptions/plan.shared.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
@@ -29,6 +31,7 @@ const highlightRows = (list: HighlightInput[]) => list.map((h, i) => ({ type: h.
 
 /* ----------------------------------- create ----------------------------------- */
 const createService = async (providerId: string, data: CreateServiceDto) => {
+  await assertWithinPlan(providerId, "services"); // Phase 11: the provider's plan limits how many services exist
   await assertCategoryUsable(providerId, data.categoryId, data.subCategoryId);
   // Only a verified business may publish: everyone else keeps their service as a private draft.
   const verified = await isBusinessVerified(providerId);
@@ -36,12 +39,13 @@ const createService = async (providerId: string, data: CreateServiceDto) => {
   const created = await prisma.service.create({
     data: {
       providerId, title: data.title, description: data.description, price: data.price, availability: data.availability,
-      categoryId: data.categoryId, subCategoryId: data.subCategoryId ?? null, duration: data.duration ?? null,
+      categoryId: data.categoryId, subCategoryId: data.subCategoryId, duration: data.duration ?? null,
       status, submittedAt: status === "PENDING_APPROVAL" ? new Date() : null,
       highlights: data.highlights?.length ? { create: highlightRows(data.highlights) } : undefined,
     },
     select: { id: true },
   });
+  if (status === "PENDING_APPROVAL") await notifyServiceSubmitted(data.title);
   return { service: await reload(created.id), status, verified };
 };
 
@@ -56,7 +60,8 @@ const updateService = async (providerId: string, id: string, data: UpdateService
   if (categoryChanged || subChanged) {
     const categoryId = data.categoryId ?? current.categoryId;
     if (!categoryId) throw new AppError("Choose a category for the sub-category", 400);
-    await assertCategoryUsable(providerId, categoryId, categoryChanged && data.subCategoryId === undefined ? null : (data.subCategoryId ?? current.subCategoryId));
+    if (categoryChanged && data.subCategoryId === undefined) throw new AppError("Choose a sub-category of the new category", 400);
+    await assertCategoryUsable(providerId, categoryId, data.subCategoryId ?? current.subCategoryId);
   }
 
   const material =
@@ -73,7 +78,7 @@ const updateService = async (providerId: string, id: string, data: UpdateService
         title: data.title, description: data.description, price: data.price, availability: data.availability, duration: data.duration,
         categoryId: data.categoryId,
         // switching the category drops the old sub-category unless a new one is sent
-        subCategoryId: data.subCategoryId !== undefined ? data.subCategoryId : categoryChanged ? null : undefined,
+        subCategoryId: data.subCategoryId,
         status,
         ...(status !== current.status && status === "PENDING_APPROVAL" ? { submittedAt: new Date() } : {}),
       },
@@ -99,6 +104,7 @@ const submitService = async (providerId: string, id: string) => {
   if (!(await isBusinessVerified(providerId))) throw new AppError(NOT_VERIFIED_MESSAGE, 403);
   if (!current.categoryId) throw new AppError("Choose a category before submitting this service.", 400);
   await prisma.service.update({ where: { id }, data: { status: "PENDING_APPROVAL", submittedAt: new Date(), flagReason: null, flagType: null } });
+  await notifyServiceSubmitted(current.title);
   return reload(id);
 };
 

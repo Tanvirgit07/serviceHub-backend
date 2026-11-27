@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { trackServiceView } from "../analytics/views.service.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
 import catchAsync from "../../utils/catchAsync.js";
@@ -41,7 +42,11 @@ const reorderImages = catchAsync(async (req, res) => ok(res, "Images reordered",
 
 /* ----------------------------------- public ----------------------------------- */
 const listPublic = catchAsync(async (req, res) => page(res, "Services retrieved successfully", await pub.list(parseQuery(publicServiceQuery, req.query))));
-const getPublic = catchAsync(async (req, res) => ok(res, "Service retrieved successfully", await pub.getPublic(id(req))));
+const getPublic = catchAsync(async (req, res) => {
+  const data = await pub.getPublic(id(req));
+  void trackServiceView(req, id(req)); // Phase 12: analytics counter, best effort
+  ok(res, "Service retrieved successfully", data);
+});
 const getAllServices = catchAsync(async (req, res) => ok(res, "Services retrieved successfully", await svc.listPublicLegacy(parseQuery(legacyServiceQuery, req.query))));
 /** Legacy details: the owner sees their own (even a draft); everyone else only gets what is public. */
 const getServiceDetails = catchAsync(async (req, res) => {

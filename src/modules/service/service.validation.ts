@@ -26,7 +26,8 @@ const createBody = z.object({
   price,
   availability: z.boolean().optional(),
   categoryId: z.string({ error: "Choose a category" }).uuid("Invalid category"),
-  subCategoryId: uuid.nullish(),
+  /** required: every service belongs to a category AND one of its sub-categories (only admins create sub-categories) */
+  subCategoryId: z.string({ error: "Choose a sub-category" }).uuid("Invalid sub-category"),
   duration: duration.nullish(),
   highlights: z.array(highlight).max(20).optional(),
   /** save without sending it for review (verified providers; unverified ones are always drafts) */
@@ -40,7 +41,7 @@ const updateBody = z.object({
   price: price.optional(),
   availability: z.boolean().optional(),
   categoryId: uuid.optional(),
-  subCategoryId: uuid.nullish(),
+  subCategoryId: uuid.optional(),
   duration: duration.nullish(),
   highlights: z.array(highlight).max(20).optional(),
 }).strict().refine((b) => Object.keys(b).length > 0, "Send at least one field");

@@ -1,3 +1,5 @@
+import { notifyVerificationQueued } from "./business.notify.js";
+import { assertWithinPlan } from "../subscriptions/plan.shared.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
@@ -124,6 +126,7 @@ export const recordDocument = async (accountId: string, ownerName: string, type:
     return { document: toDocumentDto(doc), status: requeue ? ("PENDING" as const) : biz.status, replaced: old.map((d) => d.publicId) };
   });
   for (const id of result.replaced) void dropAsset(id); // only after the DB commit succeeded
+  if (result.status === "PENDING") await notifyVerificationQueued(ownerName);
   return { document: result.document, status: result.status };
 };
 
@@ -165,6 +168,7 @@ type StaffInput = Partial<{ name: string; role: "MANAGER" | "TECHNICIAN" | "CLEA
 const listStaff = async (accountId: string) => prisma.staffMember.findMany({ where: { business: { accountId } }, orderBy: [{ status: "asc" }, { name: "asc" }] });
 const createStaff = async (accountId: string, input: StaffInput & { name: string; role: "MANAGER" | "TECHNICIAN" | "CLEANER" | "SUPPORT" }) => {
   const biz = await requireOwn(accountId);
+  await assertWithinPlan(accountId, "staff"); // Phase 11: plan limit on team members
   return prisma.staffMember.create({ data: { ...input, businessId: biz.id } });
 };
 const findStaff = async (accountId: string, id: string) => {

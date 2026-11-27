@@ -14,7 +14,7 @@ const getById = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, { statusCode: 200, message: "Staff member fetched", data: await adminStaffService.getById(String(req.params.id)) });
 });
 const create = catchAsync(async (req: Request, res: Response) => {
-  const result = await adminStaffService.create(req.body as CreateStaffDto);
+  const result = await adminStaffService.create(req.body as CreateStaffDto, req.user.id);
   await auditFromRequest(req, { action: "staff.invite", entityType: "Staff", entityId: result.staff.id, entityLabel: result.staff.email, metadata: { role: result.staff.roleName } });
   sendResponse(res, { statusCode: 201, message: "Invitation created", data: result });
 });
@@ -29,7 +29,7 @@ const remove = catchAsync(async (req: Request, res: Response) => {
   sendResponse(res, { statusCode: 200, message: "Staff member removed" });
 });
 const resendInvite = catchAsync(async (req: Request, res: Response) => {
-  const result = await adminStaffService.resendInvite(String(req.params.id));
+  const result = await adminStaffService.resendInvite(String(req.params.id), req.user.id);
   await auditFromRequest(req, { action: "staff.reinvite", entityType: "Staff", entityId: result.staff.id, entityLabel: result.staff.email });
   sendResponse(res, { statusCode: 200, message: "Invitation re-sent", data: result });
 });
