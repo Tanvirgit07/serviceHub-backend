@@ -19,7 +19,7 @@ ordersRouter.post("/:id/reschedule", authorize("CUSTOMER"), validateRequest(v.re
 ordersRouter.post("/:id/accept", authorize("PROVIDER"), validateRequest(v.idParam), c.accept);
 ordersRouter.post("/:id/decline", authorize("PROVIDER"), validateRequest(v.cancelRequired), c.decline);
 ordersRouter.post("/:id/start", authorize("PROVIDER"), validateRequest(v.idParam), c.start);
-ordersRouter.post("/:id/complete", authorize("PROVIDER"), validateRequest(v.idParam), c.complete);
+ordersRouter.post("/:id/complete", authorize("PROVIDER"), validateRequest(v.complete), c.complete);
 ordersRouter.post("/:id/no-show", authorize("PROVIDER"), validateRequest(v.idParam), c.noShow);
 
 /** /me/orders — the signed-in customer's own orders (mounted before /me). */

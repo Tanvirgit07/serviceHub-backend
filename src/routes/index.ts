@@ -21,7 +21,7 @@ import { adminBookingsRouter, adminOrdersRouter, myOrdersRouter, ordersRouter, p
 import adminAuditRouter from "../modules/admin_audit/admin_audit.route.js";
 import {
   adminCommissionsRouter, adminLedgerRouter, adminPaymentsRouter, adminPayoutsRouter, adminRefundsRouter, myPaymentsRouter, myRefundsRouter, orderRefundRouter,
-  paymentsRouter, paymentWebhookRouter, providerEarningsRouter, providerPayoutMethodsRouter, providerPayoutsRouter, providerTransactionsRouter,
+  paymentsRouter, paymentWebhookRouter, sslcommerzReturnRouter, providerEarningsRouter, providerPayoutMethodsRouter, providerPayoutsRouter, providerTransactionsRouter,
 } from "../modules/payments/payments.route.js";
 import { adminReviewsRouter, myReviewsRouter, orderReviewRouter, providerPublicReviewsRouter, providerReviewsRouter, reviewsRouter, serviceReviewsRouter } from "../modules/reviews/reviews.route.js";
 
@@ -52,6 +52,7 @@ router.use("/services", publicServicesRouter)
 
 // Phase 7 — the payment gateway's webhook: server-to-server (signature-verified, no login), so it also keeps working during maintenance
 router.use("/payments/webhook", paymentWebhookRouter)
+router.use("/payments/sslcommerz", sslcommerzReturnRouter)
 
 // Maintenance mode (Phase 2): public/customer/provider writes answer 503 while it is on
 router.use(maintenanceMode)

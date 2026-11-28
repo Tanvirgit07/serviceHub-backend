@@ -144,7 +144,7 @@ const approve = async (adminId: string, id: string, note: string): Promise<Appro
   if (payment.method !== "CASH") {
     try {
       if (!payment.gatewayRef) throw new Error("The payment has no gateway reference");
-      gatewayRef = (await getGateway().refund({ paymentId: payment.id, gatewayRef: payment.gatewayRef, amount: num(row.amount), currency: payment.currency, reason: stripHtml(row.reason).trim().slice(0, 200), idempotencyKey: row.id })).ref;
+      gatewayRef = (await getGateway(payment.gateway).refund({ paymentId: payment.id, gatewayRef: payment.gatewayRef, amount: num(row.amount), currency: payment.currency, reason: stripHtml(row.reason).trim().slice(0, 200), idempotencyKey: row.id })).ref;
     } catch (e) {
       const message = e instanceof Error ? e.message : "The gateway refused the refund";
       logger.error("gateway refund failed", { refundId: id, error: message });

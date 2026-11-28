@@ -19,6 +19,8 @@ const PUBLIC: string[] = [
   "GET /api/v1/providers/*", "GET /api/v1/services", "GET /api/v1/services/*", "GET /api/v1/plans",
   "GET /api/v1/service/all-services", // legacy public catalogue list (same data as GET /services)
   "POST /api/v1/payments/webhook", // signed by the gateway, verified in the handler
+  "POST /api/v1/payments/sslcommerz/ipn", // SSLCOMMERZ server-to-server notification: nothing is believed until SSLCOMMERZ confirms it (validation API)
+  "POST /api/v1/payments/sslcommerz/return", // the browser coming back from SSLCOMMERZ: only ever redirects; success is re-validated server-to-server
 ];
 const publicMatch = (method: string, path: string) => PUBLIC.some((p) => {
   const [m, pat] = p.split(" ") as [string, string];

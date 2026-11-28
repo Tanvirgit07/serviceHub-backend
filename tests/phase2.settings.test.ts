@@ -32,7 +32,7 @@ test("settings: defaults are returned and access is RBAC-controlled", { skip }, 
   assert.equal((await api.patch("/admin/settings/commission", adminRole.token, { defaultRate: 12 })).status, 403, "view-only role cannot edit");
 
   const all = await api.get("/admin/settings", sup.token);
-  assert.deepEqual(Object.keys(all.json.data).sort(), ["booking", "commission", "crm", "general", "maintenance", "notifications", "payments", "reviews", "security", "support"]);
+  assert.deepEqual(Object.keys(all.json.data).sort(), ["booking", "cash", "commission", "crm", "general", "maintenance", "notifications", "payments", "reviews", "security", "support"]);
   assert.equal(all.json.data.commission.defaultRate, 10);
 });
 

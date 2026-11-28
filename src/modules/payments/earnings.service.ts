@@ -14,8 +14,9 @@ import { availableToWithdraw } from "./payout.service.js";
  *  reserved  — promised to payout requests still open                         owed — cash commission the provider owes (balance below zero)
  */
 const earnings = async (providerId: string) => {
-  const [{ currency, timezone }, balance, lifetime, paidOut, byService, monthly] = await Promise.all([
+  const [{ currency, timezone }, cashRules, balance, lifetime, paidOut, byService, monthly] = await Promise.all([
     getSetting("general"),
+    getSetting("cash"),
     availableToWithdraw(prisma, providerId),
     prisma.$queryRaw<{ orders: bigint; earned: Prisma.Decimal | null; commission: Prisma.Decimal | null; gross: Prisma.Decimal | null }[]>`
       SELECT COUNT(*) AS orders, SUM("providerEarning" * (1 - "refundedAmount" / "amount")) AS earned, SUM("commissionAmount" * (1 - "refundedAmount" / "amount")) AS commission, SUM("amount" - "refundedAmount") AS gross
@@ -33,9 +34,12 @@ const earnings = async (providerId: string) => {
       GROUP BY 1 ORDER BY 1`),
   ]);
   const l = lifetime[0];
+  const owed = Math.max(0, -balance.payable) / 100;
   return {
     currency, timezone,
     balance: { available: balance.available / 100, pending: balance.pending / 100, reserved: balance.reserved / 100, owed: Math.max(0, -balance.payable) / 100, ledger: balance.payable / 100 },
+    /** cash jobs: what the provider owes from them and where new cash bookings stop (0 = no limit) */
+    cash: { owed, limit: cashRules.maxProviderDue, paused: cashRules.maxProviderDue > 0 && owed >= cashRules.maxProviderDue },
     lifetime: { earned: num(l?.earned), commission: num(l?.commission), gross: num(l?.gross), orders: Number(l?.orders ?? 0), paidOut: num(paidOut._sum.amount) },
     byService: byService.map((s) => ({ serviceId: s.serviceId, title: s.title, orders: Number(s.orders), earned: Math.round(num(s.earned) * 100) / 100 })),
     monthly: monthly.map((m) => ({ month: m.month, orders: Number(m.orders), earned: Math.round(num(m.earned) * 100) / 100 })),

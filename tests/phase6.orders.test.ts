@@ -86,7 +86,7 @@ const slotsOf = async (serviceId: string, date: string) => {
   return r.json.data as { start: string; end: string; label: string; available: boolean; reason?: string }[];
 };
 const book = (w: World, scheduledAt: string, extra: Record<string, unknown> = {}, who = w.customer, addressId = w.address.id) =>
-  api.post("/orders", who.token, { serviceId: w.service.id, scheduledAt, addressId, ...extra });
+  api.post("/orders", who.token, { serviceId: w.service.id, scheduledAt, addressId, confirmDuplicate: true, ...extra }); // most tests book repeatedly on purpose; the duplicate guard has its own test
 /** books slot #index of `date` through the API */
 const bookSlot = async (w: World, date: string, index = 0, who = w.customer, addressId = w.address.id) => {
   const slots = await slotsOf(w.service.id, date);
@@ -363,6 +363,155 @@ test("booking: parallel requests for one slot — exactly one wins (no double bo
   const other = await (await db()).service.create({ data: { providerId: w.provider.account.id, title: `Other ${uniq()}`, description: DESC, price: 10, duration: 120, status: "PUBLISHED" } });
   const clash = await api.post("/orders", customers[0]!.token, { serviceId: other.id, scheduledAt: at(date, "11:00").toISOString(), addressId: customers[0]!.address.id });
   assert.equal(clash.status, 409, "11:00–13:00 overlaps the booked 11:00–12:00");
+});
+
+test("booking: same service twice is allowed, but the same day asks first (DUPLICATE_BOOKING) — a double submit creates one order", { skip }, async () => {
+  const w = await makeWorld();
+  const date = dayOf(6);
+  const slots = await slotsOf(w.service.id, date);
+  const post = (start: string, extra: Record<string, unknown> = {}) => api.post("/orders", w.customer.token, { serviceId: w.service.id, scheduledAt: start, addressId: w.address.id, ...extra });
+
+  assert.equal((await post(slots[0]!.start)).status, 201);
+  // same service, same day, other slot → warned with a machine-readable code, nothing created
+  const warn = await post(slots[2]!.start);
+  assert.equal(warn.status, 409);
+  assert.equal(warn.json.code, "DUPLICATE_BOOKING");
+  assert.match(warn.json.message, /already have this service booked/);
+  assert.equal(await (await db()).order.count({ where: { customerId: w.customer.account.id } }), 1);
+  // the customer confirms → allowed (e.g. a second AC)
+  assert.equal((await post(slots[2]!.start, { confirmDuplicate: true })).status, 201);
+  // a different day needs no confirmation
+  assert.equal((await post((await slotsOf(w.service.id, dayOf(8)))[0]!.start)).status, 201);
+
+  // a double click (two simultaneous submits for the same slot, no confirmation) → exactly one order
+  const w2 = await makeWorld();
+  const s2 = (await slotsOf(w2.service.id, dayOf(6)))[0]!;
+  const both = await Promise.all([0, 1].map(() => api.post("/orders", w2.customer.token, { serviceId: w2.service.id, scheduledAt: s2.start, addressId: w2.address.id })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  assert.equal(await (await db()).order.count({ where: { customerId: w2.customer.account.id } }), 1);
+
+  // a cancelled booking does not count
+  const w3 = await makeWorld();
+  const s3 = await slotsOf(w3.service.id, dayOf(6));
+  const first = await api.post("/orders", w3.customer.token, { serviceId: w3.service.id, scheduledAt: s3[0]!.start, addressId: w3.address.id });
+  assert.equal(first.status, 201);
+  assert.equal((await api.post(`/orders/${first.json.data.id}/cancel`, w3.customer.token, {})).status, 200);
+  assert.equal((await api.post("/orders", w3.customer.token, { serviceId: w3.service.id, scheduledAt: s3[2]!.start, addressId: w3.address.id })).status, 201);
+});
+
+/* ------------------------------------------ cash on service ------------------------------------------ */
+const CASH_DEFAULTS = { maxOrderAmount: 500, maxProviderDue: 300, maxNoShows: 3, noShowWindowDays: 90 };
+const setCash = async (patch: Partial<typeof CASH_DEFAULTS>) => assert.equal((await api.patch("/admin/settings/cash", admin.token, patch)).status, 200);
+const wrongCode = (code: string) => (code === "0000" ? "1111" : "0000");
+const cashOrder = async (w: World, date: string, index = 0, who = w.customer, addressId = w.address.id) => {
+  const slots = await slotsOf(w.service.id, date);
+  const r = await book(w, slots[index]!.start, { paymentMethod: "CASH" }, who, addressId);
+  assert.equal(r.status, 201, r.text);
+  return r.json.data as { id: string };
+};
+const accept = async (w: World, id: string) => assert.equal((await api.post(`/orders/${id}/accept`, w.provider.token, {})).status, 200);
+
+test("cash: the completion code — shown only to the customer, required (and rate limited) for the provider, books the cash on completion", { skip }, async () => {
+  await setCash(CASH_DEFAULTS);
+  const w = await makeWorld();
+  const order = await cashOrder(w, dayOf(5));
+  // PENDING: no code yet; after accept the customer gets one
+  assert.equal((await api.get(`/me/orders/${order.id}`, w.customer.token)).json.data.completionCode, null);
+  await accept(w, order.id);
+  const code = (await api.get(`/me/orders/${order.id}`, w.customer.token)).json.data.completionCode as string;
+  assert.match(code, /^\d{4}$/);
+  // providers and admins never receive it, but the provider is told a code is needed
+  const seenByProvider = (await api.get(`/provider/orders/${order.id}`, w.provider.token)).json.data;
+  assert.equal(seenByProvider.completionCode, undefined);
+  assert.equal(seenByProvider.completionCodeRequired, true);
+  assert.equal(JSON.stringify((await api.get(`/admin/orders/${order.id}`, admin.token)).json.data).includes(code), false);
+
+  // no code / malformed / wrong → refused and the order stays open
+  const complete = (body: Record<string, unknown>) => api.post(`/orders/${order.id}/complete`, w.provider.token, body);
+  const none = await complete({});
+  assert.equal(none.status, 400);
+  assert.equal(none.json.code, "COMPLETION_CODE_REQUIRED");
+  assert.equal((await complete({ code: "12" })).status, 400);
+  const bad = await complete({ code: wrongCode(code) });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "COMPLETION_CODE_INVALID");
+  assert.match(bad.json.message, /4 tries left/);
+  assert.equal(await statusOf(order.id), "CONFIRMED");
+  // the customer cannot complete, and cannot read another customer's code
+  assert.equal((await api.post(`/orders/${order.id}/complete`, w.customer.token, { code })).status, 403);
+  const stranger = await extraCustomer(w);
+  assert.equal((await api.get(`/me/orders/${order.id}`, stranger.token)).status, 404);
+
+  // the right code completes it AND books the cash (the customer never pressed "confirm cash" at checkout)
+  const ok = await complete({ code });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.json.data.status, "COMPLETED");
+  const pay = await (await db()).payment.findFirstOrThrow({ where: { orderId: order.id } });
+  assert.deepEqual([pay.method, pay.status], ["CASH", "PAID"]);
+  assert.equal((await api.get(`/me/orders/${order.id}`, w.customer.token)).json.data.completionCode, null, "no code once the job is done");
+
+  // too many wrong codes lock the order for the provider
+  const locked = await cashOrder(w, dayOf(5), 2);
+  await accept(w, locked.id);
+  const lockedCode = (await api.get(`/me/orders/${locked.id}`, w.customer.token)).json.data.completionCode as string;
+  for (let i = 0; i < 5; i++) assert.equal((await api.post(`/orders/${locked.id}/complete`, w.provider.token, { code: wrongCode(lockedCode) })).status, 400);
+  const after = await api.post(`/orders/${locked.id}/complete`, w.provider.token, { code: lockedCode });
+  assert.equal(after.status, 409);
+  assert.equal(after.json.code, "COMPLETION_CODE_LOCKED");
+  assert.equal(await statusOf(locked.id), "CONFIRMED");
+
+  // an order paid by card needs no code
+  const card = await bookSlot(w, dayOf(9));
+  await accept(w, card.id);
+  assert.equal((await api.get(`/me/orders/${card.id}`, w.customer.token)).json.data.completionCode, null);
+  assert.equal((await api.post(`/orders/${card.id}/complete`, w.provider.token, {})).status, 200);
+});
+
+test("cash: guard rails — order size, provider dues (netted against the cash commission) and repeated no-shows", { skip }, async () => {
+  try {
+    // 1. order size (total here is 55)
+    await setCash({ ...CASH_DEFAULTS, maxOrderAmount: 40 });
+    const w = await makeWorld();
+    const slots = await slotsOf(w.service.id, dayOf(5));
+    const big = await book(w, slots[0]!.start, { paymentMethod: "CASH" });
+    assert.equal(big.status, 409);
+    assert.equal(big.json.code, "CASH_NOT_AVAILABLE");
+    assert.match(big.json.message, /up to USD 40/);
+    assert.equal((await book(w, slots[0]!.start, { paymentMethod: "CARD" })).status, 201, "card is still fine");
+    assert.equal((await api.post("/payments/checkout", w.customer.token, { orderId: (await (await db()).order.findFirstOrThrow({ where: { customerId: w.customer.account.id } })).id, method: "CASH" })).status, 409, "checkout enforces it too");
+
+    // 2. provider dues: completing one cash job leaves the provider owing commission + fee (10) → at a limit of 5 no new cash bookings
+    await setCash({ ...CASH_DEFAULTS, maxProviderDue: 5 });
+    const w2 = await makeWorld();
+    const first = await cashOrder(w2, dayOf(5));
+    await accept(w2, first.id);
+    const firstCode = (await api.get(`/me/orders/${first.id}`, w2.customer.token)).json.data.completionCode as string;
+    assert.equal((await api.post(`/orders/${first.id}/complete`, w2.provider.token, { code: firstCode })).status, 200);
+    const earn = (await api.get("/provider/earnings", w2.provider.token)).json.data;
+    assert.equal(earn.cash.paused, true);
+    assert.equal(earn.cash.limit, 5);
+    assert.ok(earn.cash.owed >= 5);
+    const other = await extraCustomer(w2);
+    const refused = await book(w2, (await slotsOf(w2.service.id, dayOf(6)))[0]!.start, { paymentMethod: "CASH" }, other, other.address.id);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.json.code, "CASH_NOT_AVAILABLE");
+    assert.doesNotMatch(refused.json.message, /owe|due|balance/i, "the provider's balance is never revealed to the customer");
+    assert.equal((await book(w2, (await slotsOf(w2.service.id, dayOf(6)))[0]!.start, { paymentMethod: "CARD" }, other, other.address.id)).status, 201);
+    await setCash({ ...CASH_DEFAULTS, maxProviderDue: 0 }); // 0 = no limit
+    assert.equal((await book(w2, (await slotsOf(w2.service.id, dayOf(7)))[0]!.start, { paymentMethod: "CASH" }, other, other.address.id)).status, 201);
+
+    // 3. repeated no-shows
+    await setCash({ ...CASH_DEFAULTS, maxNoShows: 2 });
+    const w3 = await makeWorld();
+    for (const d of [10, 11]) await dbOrder(w3, { status: "NO_SHOW", scheduledAt: at(dayOf(d), "09:00") });
+    const flaky = await book(w3, (await slotsOf(w3.service.id, dayOf(5)))[0]!.start, { paymentMethod: "CASH" });
+    assert.equal(flaky.status, 409);
+    assert.equal(flaky.json.code, "CASH_NOT_AVAILABLE");
+    assert.match(flaky.json.message, /missed bookings/);
+    assert.equal((await book(w3, (await slotsOf(w3.service.id, dayOf(5)))[0]!.start, { paymentMethod: "CARD" })).status, 201);
+  } finally {
+    await setCash(CASH_DEFAULTS);
+  }
 });
 
 /* ------------------------------------- state machine over HTTP ------------------------------------- */
@@ -649,7 +798,7 @@ test("admin orders: list filters, sorting, pagination, counts, validation, RBAC"
   assert.deepEqual(all.meta.counts, { PENDING: 1, CONFIRMED: 1, IN_PROGRESS: 0, COMPLETED: 0, CANCELLED: 1, NO_SHOW: 0 });
   assert.equal(all.meta.total, 3);
   const first = all.data[0];
-  assert.deepEqual(Object.keys(first).sort(), ["address", "amount", "assignedStaff", "cancelReason", "cancelledAt", "cancelledBy", "completedAt", "createdAt", "customer", "date", "durationMinutes", "endsAt", "id", "lateCancellation", "notes", "number", "paymentMethod", "paymentStatus", "pendingReschedule", "platformFee", "provider", "scheduledAt", "service", "slot", "startedAt", "status", "tax", "total", "travelFee", "updatedAt"].sort());
+  assert.deepEqual(Object.keys(first).sort(), ["address", "amount", "assignedStaff", "cancelReason", "cancelledAt", "cancelledBy", "completedAt", "completionCodeRequired", "createdAt", "customer", "date", "durationMinutes", "endsAt", "id", "lateCancellation", "notes", "number", "paymentChannel", "paymentMethod", "paymentStatus", "pendingReschedule", "platformFee", "provider", "scheduledAt", "service", "slot", "startedAt", "status", "tax", "total", "travelFee", "updatedAt"].sort());
 
   assert.deepEqual(ids(await list(`providerId=${pid}&status=PENDING`)), [o1.id]);
   assert.deepEqual(ids(await list(`providerId=${pid}&status=PENDING,CANCELLED&sort=total_asc`)), [o3.id, o1.id]);

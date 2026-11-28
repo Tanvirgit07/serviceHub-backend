@@ -5,6 +5,7 @@ import { resolveCommission } from "./commission.service.js";
 import { credit, debit, lockProviderBalance, postTransaction } from "./ledger.js";
 import { fromCents, splitRefund, toCents } from "./money.js";
 import { canPay, LIVE_PAYMENT } from "./payment.rules.js";
+import { getSetting } from "../platform/platform.service.js";
 
 /**
  * Every money-moving state change lives here and runs INSIDE the caller's DB transaction, together with the ledger
@@ -16,10 +17,10 @@ export const lockOrder = (tx: Tx, orderId: string) => tx.$executeRaw`SELECT pg_a
 
 /** order.paymentStatus mirrors the payments of the order: the newest live/collected one, else FAILED if every attempt failed, else UNPAID. */
 export const syncOrderPaymentStatus = async (tx: Tx, orderId: string) => {
-  const payments = await tx.payment.findMany({ where: { orderId }, orderBy: { createdAt: "desc" }, select: { status: true, method: true } });
+  const payments = await tx.payment.findMany({ where: { orderId }, orderBy: { createdAt: "desc" }, select: { status: true, method: true, channel: true } });
   const current = payments.find((p) => p.status !== "FAILED");
   const status = current?.status ?? (payments.length ? "FAILED" : "UNPAID");
-  await tx.order.update({ where: { id: orderId }, data: { paymentStatus: status, ...(current ? { paymentMethod: current.method } : {}) } });
+  await tx.order.update({ where: { id: orderId }, data: { paymentStatus: status, ...(current ? { paymentMethod: current.method, paymentChannel: current.channel } : {}) } });
 };
 
 const nextReceiptNo = async (tx: Tx): Promise<string> => {
@@ -42,7 +43,7 @@ const autoRefundRequest = async (tx: Tx, p: Payment) => {
 };
 
 /* ------------------------------------------------ payment succeeded ------------------------------------------------ */
-export interface PaidInfo { gatewayRef?: string; fee?: number; occurredAt?: Date }
+export interface PaidInfo { gatewayRef?: string; fee?: number; occurredAt?: Date; channel?: string }
 
 /**
  * PENDING|FAILED → PAID (online: the gateway confirmed; cash: the provider collected it). Takes the commission/earning
@@ -70,7 +71,7 @@ export const recognizePayment = async (tx: Tx, paymentId: string, info: PaidInfo
     where: { id: paymentId, status: current.status },
     data: {
       status: "PAID", paidAt: now, failedAt: null, failureReason: null, receiptNo: await nextReceiptNo(tx),
-      ...(info.gatewayRef ? { gatewayRef: info.gatewayRef } : {}), ...(info.fee !== undefined ? { gatewayFee: info.fee } : {}),
+      ...(info.gatewayRef ? { gatewayRef: info.gatewayRef } : {}), ...(info.channel ? { channel: info.channel } : {}), ...(info.fee !== undefined ? { gatewayFee: info.fee } : {}),
       ...(info.occurredAt ? { lastEventAt: info.occurredAt } : {}),
       commissionRate: rate, commissionAmount: fromCents(commissionC), platformFeeAmount: fromCents(feeC), taxAmount: fromCents(taxC), providerEarning: fromCents(earningC),
       earningReleasedAt: released ? now : null,
@@ -123,6 +124,16 @@ export const failPayment = async (tx: Tx, paymentId: string, reason: string, occ
 export const onOrderStatusChanged = async (tx: Tx, orderId: string, to: OrderStatus) => {
   if (to === "COMPLETED") {
     const payments = await tx.payment.findMany({ where: { orderId, status: { in: ["PENDING", "PAID", "PARTIALLY_REFUNDED"] } } });
+    // The customer chose cash at booking but never pressed "confirm cash" at checkout: the cash was still collected, so the
+    // payment is created now — otherwise the provider would keep the money and the platform would never book its commission.
+    if (payments.length === 0) {
+      const o = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { paymentMethod: true, paymentStatus: true, customerId: true, providerId: true, total: true } });
+      if (o.paymentMethod === "CASH" && o.paymentStatus !== "PAID" && o.paymentStatus !== "REFUNDED") {
+        const { currency } = await getSetting("general");
+        const created = await tx.payment.create({ data: { method: "CASH", gateway: "cash", currency, orderId, customerId: o.customerId, providerId: o.providerId, amount: o.total } });
+        payments.push(created);
+      }
+    }
     for (const p of payments) {
       if (p.status === "PENDING" && p.method === "CASH") await recognizePayment(tx, p.id);
       else if (p.status !== "PENDING") await releaseEarning(tx, p);

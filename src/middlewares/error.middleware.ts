@@ -21,10 +21,12 @@ const errorMiddleware: ErrorRequestHandler = (
   let statusCode = 500;
   let message = "Something went wrong";
   let errors: any = undefined;
+  let code: string | undefined;
 
   if (err instanceof AppError) {
     statusCode = err.statusCode;
     message = err.message;
+    code = err.code;
   } else if (err instanceof ZodError) {
     statusCode = 400;
     message = "Validation Error";
@@ -113,6 +115,7 @@ const errorMiddleware: ErrorRequestHandler = (
     statusCode,
     message,
     errors,
+    code,
   });
 };
 

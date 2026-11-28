@@ -22,7 +22,7 @@ td{padding:6px 0;border-bottom:1px solid #eee}.r{text-align:right}.total td{font
 <p>Order <strong>${esc(r.order.number)}</strong> · ${esc(r.order.service)}<br>Provider: ${esc(r.provider.name)}${r.order.slot ? `<br>Slot: ${esc(r.order.slot)}` : ""}${address ? `<br>${esc(address)}` : ""}</p>
 <table>
 ${row("Service", r.lines.service)}${row("Platform fee", r.lines.platformFee)}${row("Tax", r.lines.tax)}${row("Travel fee", r.lines.travelFee)}
-<tr class="total"><td>Total paid (${esc(r.method.toLowerCase())})</td><td class="r">${money(r.lines.total)}</td></tr>
+<tr class="total"><td>Total paid (${esc(r.channel ?? r.method.toLowerCase())})</td><td class="r">${money(r.lines.total)}</td></tr>
 ${r.refundedAmount > 0 ? row("Refunded", -r.refundedAmount) : ""}
 </table>
 <p class="muted">Status: ${esc(r.status.replace(/_/g, " ").toLowerCase())}. This is a computer-generated receipt.</p>

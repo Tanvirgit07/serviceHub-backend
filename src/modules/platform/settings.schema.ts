@@ -31,6 +31,16 @@ export const SETTING_SCHEMAS = {
   }).strict(),
   payments: z.object({ card: z.boolean(), bkash: z.boolean(), nagad: z.boolean(), cash: z.boolean() }).strict()
     .refine((v) => Object.values(v).some(Boolean), "At least one payment method must stay enabled"),
+  /** Cash on service: the guard rails (amounts are in the platform currency; 0 = no limit) */
+  cash: z.object({
+    /** largest order a customer may pay in cash */
+    maxOrderAmount: z.number().min(0).max(10_000_000),
+    /** a provider who owes the platform this much (commission from cash jobs) gets no NEW cash bookings until it is netted off */
+    maxProviderDue: z.number().min(0).max(10_000_000),
+    /** a customer with this many no-shows inside the window loses the cash option */
+    maxNoShows: int(0, 50),
+    noShowWindowDays: int(1, 365),
+  }).strict(),
   notifications: z.object({
     orderEmail: z.boolean(), orderSms: z.boolean(), payoutEmail: z.boolean(),
     disputeEmail: z.boolean(), marketing: z.boolean(), weeklyReport: z.boolean(),
@@ -83,6 +93,7 @@ export const SETTING_DEFAULTS: Settings = {
   commission: { defaultRate: 10, platformFee: 5, minPayout: 50, payoutSchedule: "weekly", taxRate: 0 },
   booking: { cancellationHours: 24, autoCompleteDays: 3, maxAdvanceDays: 30, requireProviderAccept: true, allowReschedule: true },
   payments: { card: true, bkash: true, nagad: true, cash: true },
+  cash: { maxOrderAmount: 500, maxProviderDue: 300, maxNoShows: 3, noShowWindowDays: 90 },
   notifications: { orderEmail: true, orderSms: false, payoutEmail: true, disputeEmail: true, marketing: false, weeklyReport: true },
   security: { require2fa: true, sessionMinutes: 120, minPasswordLength: 10, requireSymbols: true, lockoutAttempts: 5 },
   reviews: { editWindowDays: 7, flaggedKeywords: ["scam", "fraud", "fake", "spam", "stolen", "cheat", "idiot", "stupid"], autoFlag: true },

@@ -13,3 +13,6 @@ process.env.SEED_ADMIN_PASSWORD ??= "Admin@12345";
 // Tests must never reach real third-party services, whatever is in the developer's .env:
 // uploads answer 503 (no Cloudinary), e-mail stays queued (no SMTP).
 for (const key of ["CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET", "SMTP_HOST", "SMTP_USER", "SMTP_PASS", "MAIL_FROM"]) process.env[key] = ""; // empty (not deleted): dotenv would refill a missing key from .env
+// Payments: always the fake gateway — a developer .env with PAYMENT_GATEWAY=stripe must never make the suite call Stripe.
+process.env.PAYMENT_GATEWAY = "sandbox";
+for (const key of ["PAYMENT_GATEWAYS", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SSLCOMMERZ_STORE_ID", "SSLCOMMERZ_STORE_PASSWORD"]) process.env[key] = "";

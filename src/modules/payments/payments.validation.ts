@@ -19,7 +19,7 @@ const orderedRange = (q: { from?: string; to?: string }) => !q.from || !q.to || 
 const rangeMsg = { message: "from must not be after to", path: ["to"] };
 
 /* ----------------------------------------------- customer ----------------------------------------------- */
-const checkout = z.object({ body: z.object({ orderId: uuid, method: z.enum(METHODS) }).strict() });
+const checkout = z.object({ body: z.object({ orderId: uuid, method: z.enum(METHODS), /** which enabled gateway to use for an online method (default: the first one) */ gateway: z.enum(["stripe", "sslcommerz", "sandbox"]).optional() }).strict() });
 const sandboxComplete = z.object({ body: z.object({ paymentId: uuid, cardNumber: z.string().trim().regex(/^[\d\s-]{0,32}$/, "Card number may only contain digits").optional() }).strict() });
 const refundRequest = z.object({
   params: idParam.shape.params,

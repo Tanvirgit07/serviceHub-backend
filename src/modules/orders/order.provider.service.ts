@@ -8,6 +8,7 @@ import { ACTIVE_STATUSES } from "./order.rules.js";
 import { assertSlotBookable } from "./order.slots.js";
 import { addEvent, applyTransition, detailInclude, getActor, loadBookingContext, lockProvider, toDetailDto } from "./order.shared.js";
 import { notifyOrderEvent } from "./order.notify.js";
+import { codesMatch, isCashCodeOrder, MAX_CODE_ATTEMPTS } from "../payments/cash.rules.js";
 
 const noun = (s: string) => s.toLowerCase().replace("_", " ");
 
@@ -37,12 +38,24 @@ const STEPS: Record<Action, Step> = {
   no_show: { verb: "marked as a no-show", to: "NO_SHOW", type: "no_show", title: "Customer did not show up", from: ["CONFIRMED"] },
 };
 
+/** A cash job is completed only with the customer's 4-digit code (proof that the customer is there, the work is done and the cash changed hands). */
+const verifyCompletionCode = async (order: Order, code: string | undefined) => {
+  if (order.completionAttempts >= MAX_CODE_ATTEMPTS) throw new AppError("Too many wrong codes. Ask the customer to contact support — the booking is completed automatically if nobody reports a problem.", 409, "COMPLETION_CODE_LOCKED");
+  if (!code) throw new AppError("Ask the customer for their 4-digit completion code and enter it to finish this cash job.", 400, "COMPLETION_CODE_REQUIRED");
+  if (codesMatch(code, order.completionCode!)) return;
+  const { completionAttempts } = await prisma.order.update({ where: { id: order.id }, data: { completionAttempts: { increment: 1 } }, select: { completionAttempts: true } });
+  const left = Math.max(0, MAX_CODE_ATTEMPTS - completionAttempts);
+  throw new AppError(left > 0 ? `That code is not correct. ${left} ${left === 1 ? "try" : "tries"} left.` : "That code is not correct and the limit is reached. Ask the customer to contact support.", 400, "COMPLETION_CODE_INVALID");
+};
+
 /** accept | decline | cancel | start | complete | no_show — the provider of that order only. `reason` is required for decline and cancel (checked by the validation). */
-const act = async (providerId: string, id: string, action: Action, reason = "") => {
+const act = async (providerId: string, id: string, action: Action, reason = "", code?: string) => {
   const order = await findOwn(providerId, id);
   const step = STEPS[action];
   if (!step.from.includes(order.status)) throw new AppError(`An order that is ${noun(order.status)} cannot be ${step.verb}`, 409);
   if (action === "no_show" && order.scheduledAt && order.scheduledAt.getTime() > Date.now()) throw new AppError("A no-show can only be recorded once the booking time has passed", 409);
+
+  if (action === "complete" && isCashCodeOrder(order)) await verifyCompletionCode(order, code);
 
   const now = new Date();
   const data: Parameters<typeof applyTransition>[3]["data"] =

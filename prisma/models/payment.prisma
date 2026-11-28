@@ -9,6 +9,8 @@ model Payment {
   customerId        String
   providerId        String
   method            PaymentMethod
+  /// how the customer actually paid, as the gateway reports it ("bKash", "Visa card ••••1111", "Bangla QR") — display only
+  channel           String?
   status            PaymentStatus  @default(PENDING)
   /// = order.total at checkout time
   amount            Decimal        @db.Decimal(12, 2)

@@ -1,3 +1,5 @@
+import { env } from "../../config/env.js";
+import { enabledGateways } from "../payments/gateway/gateway.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
 import { isSettingGroup, SETTING_DEFAULTS, SETTING_GROUPS, SETTING_SCHEMAS, type SettingGroup, type Settings } from "./settings.schema.js";
@@ -61,6 +63,12 @@ export const getPublicPlatform = async () => {
     supportEmail: s.general.supportEmail,
     currency: s.general.currency,
     language: s.general.language,
+    /** true ⇒ a PENDING (not yet accepted) order cannot be paid — the checkout page shows "pay after the provider accepts". */
+    requireProviderAccept: s.booking.requireProviderAccept,
+    /** which gateway serves the online methods ("sandbox" | "stripe" | "sslcommerz") — the checkout page words its hints accordingly */
+    paymentGateway: env.payments.gateway,
+    /** all enabled gateways, default first — when there are several the checkout lets the customer choose */
+    paymentGateways: enabledGateways(),
     paymentMethods: Object.entries(s.payments).filter(([, on]) => on).map(([k]) => k),
     maintenance: { enabled: s.maintenance.enabled, message: s.maintenance.enabled ? s.maintenance.message : "" },
   };

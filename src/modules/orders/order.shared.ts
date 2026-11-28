@@ -3,6 +3,7 @@ import type { OrderActor, OrderStatus } from "../../generated/prisma/enums.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
 import { stripHtml } from "../../utils/sanitizeHtml.js";
+import { isCashCodeOrder } from "../payments/cash.rules.js";
 import { dayRangeUtc, localParts, type WeekdayName } from "../../utils/timezone.js";
 import { DEFAULT_BUSINESS_SETTINGS, WEEK_DAYS, type BusinessSettingsValue } from "../business/business.validation.js";
 import { onOrderStatusChanged } from "../payments/settle.js";
@@ -159,6 +160,10 @@ export const toOrderDto = (o: OrderRow, timezone: string) => ({
   status: o.status,
   paymentStatus: o.paymentStatus,
   paymentMethod: o.paymentMethod,
+  /** how the customer actually paid, as the gateway reports it (display only) */
+  paymentChannel: o.paymentChannel,
+  /** true ⇒ the provider must enter the customer's 4-digit code to complete this cash job (the code itself is only ever sent to the customer) */
+  completionCodeRequired: isCashCodeOrder(o),
   scheduledAt: o.scheduledAt,
   endsAt: o.endsAt,
   /** calendar day of the booking in the platform timezone (YYYY-MM-DD) — handy for calendars */

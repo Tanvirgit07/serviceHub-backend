@@ -16,6 +16,12 @@ import { paymentsValidation as v } from "./payments.validation.js";
 export const paymentWebhookRouter = Router();
 paymentWebhookRouter.post("/", createRateLimiter(600, 60_000), c.webhook);
 
+/** POST /payments/sslcommerz/return — the browser coming back from SSLCOMMERZ's hosted page (public, like the webhook; it only ever redirects). */
+export const sslcommerzReturnRouter = Router();
+sslcommerzReturnRouter.post("/return", createRateLimiter(600, 60_000), c.sslcommerzReturn);
+/** POST /payments/sslcommerz/ipn — SSLCOMMERZ's server-to-server notification; re-validated against SSLCOMMERZ before anything is booked. */
+sslcommerzReturnRouter.post("/ipn", createRateLimiter(600, 60_000), c.sslcommerzIpn);
+
 /** /payments — checkout, the sandbox hosted-page helper and receipts. */
 export const paymentsRouter = Router();
 paymentsRouter.use(authMiddleware);

@@ -51,6 +51,18 @@ const webhook = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: result.outcome === "deferred" ? 202 : 200, message: result.outcome === "deferred" ? "Payment not found yet — will be applied on redelivery" : "Webhook received", data: result });
 });
 
+/** SSLCOMMERZ's server-to-server notification (IPN): its own URL, so it never gets mixed up with Stripe's signed webhook. */
+const sslcommerzIpn = catchAsync(async (req, res) => {
+  const result = await paymentService.processWebhook(req.rawBody, req.headers, "sslcommerz");
+  sendResponse(res, { statusCode: 200, message: "IPN received", data: result });
+});
+
+/** SSLCOMMERZ sends the browser here (POST) after the hosted page; always ends in a redirect to the website. */
+const sslcommerzReturn = catchAsync(async (req, res) => {
+  const outcome = ["success", "fail", "cancel"].includes(String(req.query.outcome)) ? String(req.query.outcome) : "fail";
+  res.redirect(303, await paymentService.gatewayReturn(req.rawBody, req.headers, outcome));
+});
+
 /* ------------------------------------------------------ provider ------------------------------------------------------ */
 const earnings = catchAsync(async (req, res) => ok(res, "Earnings retrieved successfully", await earningsService.earnings(req.user.id)));
 const transactions = catchAsync(async (req, res) => page(res, "Transactions retrieved successfully", await earningsService.transactions(req.user.id, parseQuery(transactionQuery, req.query))));
@@ -115,7 +127,7 @@ const payoutAction = (action: "approve" | "reject" | "mark_paid", message: strin
 });
 
 export const paymentsController = {
-  checkout, sandboxComplete, listMine, getMine, listMyRefunds, refundRequest, receipt, webhook,
+  checkout, sandboxComplete, sslcommerzReturn, sslcommerzIpn, listMine, getMine, listMyRefunds, refundRequest, receipt, webhook,
   earnings, transactions, listMethods, createMethod, updateMethod, deleteMethod, listMyPayouts, requestPayout,
   adminPayments, adminPaymentsCsv, adminPayment, adminLedger, adminIntegrity, adminRefunds, adminRefund, approveRefund, rejectRefund,
   listRules, commissionReport, createRule, updateRule, deleteRule, adminPayouts, adminPayout,

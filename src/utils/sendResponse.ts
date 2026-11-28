@@ -6,6 +6,7 @@ export type ResponseOptions<T> = {
   data?: T;
   meta?: { page: number; limit: number; total: number; totalPages: number };
   errors?: any;
+  code?: string;
 };
 
 const sendResponse = <T>(res: Response, options: ResponseOptions<T>): void => {

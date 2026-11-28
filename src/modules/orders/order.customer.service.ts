@@ -1,7 +1,7 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
-import { localParts } from "../../utils/timezone.js";
+import { dayRangeUtc, localParts } from "../../utils/timezone.js";
 import { getSetting } from "../platform/platform.service.js";
 import { publicWhere } from "../service/service.shared.js";
 import { listOrders, type OrderListQuery } from "./order.list.js";
@@ -11,6 +11,7 @@ import {
   type Actor, type BookingContext,
 } from "./order.shared.js";
 import { notifyOrderEvent } from "./order.notify.js";
+import { assertCashAllowed, isCashCodeOrder, newCompletionCode } from "../payments/cash.rules.js";
 
 const bookableService = async (serviceId: string) => {
   const service = await prisma.service.findFirst({ where: { id: serviceId, ...publicWhere(true) }, select: { id: true, title: true, price: true, duration: true, availability: true, providerId: true } });
@@ -31,7 +32,7 @@ const getSlots = async (serviceId: string, date: string) => {
   return buildSlots(prisma, { providerId: service.providerId, durationMinutes: service.duration, date, ctx });
 };
 
-export interface CreateOrderInput { serviceId: string; scheduledAt: Date; addressId: string; notes: string; paymentMethod?: "CARD" | "BKASH" | "NAGAD" | "CASH" }
+export interface CreateOrderInput { serviceId: string; scheduledAt: Date; addressId: string; notes: string; paymentMethod?: "CARD" | "BKASH" | "NAGAD" | "CASH"; confirmDuplicate?: boolean }
 
 const createOrder = async (customerId: string, input: CreateOrderInput) => {
   const service = await bookableService(input.serviceId);
@@ -47,6 +48,7 @@ const createOrder = async (customerId: string, input: CreateOrderInput) => {
   }
 
   const pricing = computePricing(service.price, ctx);
+  if (input.paymentMethod === "CASH") await assertCashAllowed(customerId, service.providerId, pricing.total);
   const duration = service.duration ?? DEFAULT_DURATION_MINUTES;
   const customer = await getActor(customerId, "CUSTOMER");
   const autoConfirm = ctx.settings.booking.autoAccept && !ctx.platform.requireProviderAccept;
@@ -54,12 +56,20 @@ const createOrder = async (customerId: string, input: CreateOrderInput) => {
   const { order, events } = await prisma.$transaction(async (tx) => {
     await lockProvider(tx, service.providerId); // from here on nobody else can book this provider until we commit
     const slot = await assertSlotBookable(tx, { providerId: service.providerId, durationMinutes: service.duration, scheduledAt: input.scheduledAt, ctx });
+    // Booking the same service again is legitimate (two ACs, a follow-up…), but the same service on the SAME DAY is far more often an accident
+    // (double click, back-button resubmit). Ask once; the provider lock above makes this check race-free against a double submit.
+    if (!input.confirmDuplicate) {
+      const day = localParts(new Date(slot.start), ctx.timezone).date;
+      const { start, end } = dayRangeUtc(day, ctx.timezone);
+      const same = await tx.order.findFirst({ where: { customerId, serviceId: service.id, status: { in: ["PENDING", "CONFIRMED", "IN_PROGRESS"] }, scheduledAt: { gte: start, lt: end } }, select: { number: true, slot: true } });
+      if (same) throw new AppError(`You already have this service booked on ${day} (${same.slot}, order ${same.number}). Book it again anyway?`, 409, "DUPLICATE_BOOKING");
+    }
     const order = await tx.order.create({
       data: {
         customerId, serviceId: service.id, providerId: service.providerId, status: autoConfirm ? "CONFIRMED" : "PENDING",
         scheduledAt: new Date(slot.start), endsAt: new Date(slot.end), slot: slot.label, durationMinutes: duration,
         addressId: address.id, addressSnapshot: { label: address.label, line1: address.line1, area: address.area, city: address.city } as Prisma.InputJsonValue,
-        notes: input.notes, paymentMethod: input.paymentMethod, ...pricing,
+        notes: input.notes, paymentMethod: input.paymentMethod, completionCode: newCompletionCode(), ...pricing,
       },
     });
     const events = [await addEvent(tx, order.id, customer, { type: "created", title: "Order placed", note: input.notes ? "The customer left a note." : "", toStatus: "PENDING" })];
@@ -77,7 +87,8 @@ const listMine = (customerId: string, q: OrderListQuery) => listOrders({ custome
 const getMine = async (customerId: string, id: string) => {
   const [row, { timezone }] = await Promise.all([prisma.order.findFirst({ where: own(customerId, id), include: detailInclude }), getSetting("general")]);
   if (!row) throw new AppError("Order not found", 404);
-  return toDetailDto(row, timezone);
+  // Only the customer ever sees the code (never providers or admins): they read it out once the work is done and the cash is handed over.
+  return { ...toDetailDto(row, timezone), completionCode: isCashCodeOrder(row) ? row.completionCode : null };
 };
 
 /** Customers may cancel while the order is PENDING or CONFIRMED. A confirmed order cancelled inside the free window is flagged. */

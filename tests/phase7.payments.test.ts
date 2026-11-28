@@ -12,7 +12,8 @@ import { canPay, PAYMENT_TRANSITIONS } from "../src/modules/payments/payment.rul
 import { payoutPeriod } from "../src/modules/payments/payout.service.js";
 import { resolveCommission } from "../src/modules/payments/commission.service.js";
 import { getCommissionRate } from "../src/modules/categories/categories.service.js";
-import { getGateway, setGateway } from "../src/modules/payments/gateway/gateway.js";
+import { getGateway, setGateway, setGateways } from "../src/modules/payments/gateway/gateway.js";
+import type { PaymentGateway } from "../src/modules/payments/gateway/gateway.js";
 import { SandboxGateway } from "../src/modules/payments/gateway/sandbox.gateway.js";
 
 const skip = hasTestDb() ? false : "TEST_DATABASE_URL is not set";
@@ -163,7 +164,18 @@ test("env: payment settings are validated; production needs real keys", () => {
   const dev = parseEnv(base);
   assert.equal(dev.payments.gateway, "sandbox");
   assert.equal(dev.payments.payoutEncryptionKey.length, 32);
-  assert.throws(() => parseEnv({ ...base, PAYMENT_GATEWAY: "stripe" }), /PAYMENT_GATEWAY/);
+  assert.equal(parseEnv({ ...base, WEBHOOK_PUBLIC_URL: "https://abc.ngrok-free.app/api/v1/payments/sslcommerz/ipn" }).webhookPublicUrl, "https://abc.ngrok-free.app", "a pasted endpoint is reduced to its origin");
+  assert.equal(parseEnv({ ...base, API_PUBLIC_URL: "https://api.example.com/" }).webhookPublicUrl, "https://api.example.com", "defaults to API_PUBLIC_URL");
+  assert.throws(() => parseEnv({ ...base, WEBHOOK_PUBLIC_URL: "not a url" }), /WEBHOOK_PUBLIC_URL/);
+  assert.throws(() => parseEnv({ ...base, PAYMENT_GATEWAY: "paypal" }), /PAYMENT_GATEWAY\(S\) must be a list of/);
+  assert.throws(() => parseEnv({ ...base, PAYMENT_GATEWAY: "stripe" }), /STRIPE_SECRET_KEY/);
+  assert.throws(() => parseEnv({ ...base, PAYMENT_GATEWAY: "sslcommerz" }), /SSLCOMMERZ_STORE_ID/);
+  const keys = { STRIPE_SECRET_KEY: "sk_test_abc", STRIPE_WEBHOOK_SECRET: "whsec_abc", SSLCOMMERZ_STORE_ID: "store1", SSLCOMMERZ_STORE_PASSWORD: "pw@ssl" };
+  const both = parseEnv({ ...base, ...keys, PAYMENT_GATEWAYS: "sslcommerz, stripe" });
+  assert.deepEqual([both.payments.gateway, both.payments.gateways], ["sslcommerz", ["sslcommerz", "stripe"]], "the first one is the default");
+  assert.throws(() => parseEnv({ ...base, ...keys, PAYMENT_GATEWAYS: "stripe,sslcommerz", STRIPE_SECRET_KEY: "" }), /STRIPE_SECRET_KEY/, "every enabled gateway needs its keys");
+  assert.throws(() => parseEnv({ ...base, ...keys, PAYMENT_GATEWAYS: "sandbox,stripe" }), /cannot be combined/);
+  assert.throws(() => parseEnv({ ...base, ...keys, NODE_ENV: "production", PAYMENT_WEBHOOK_SECRET: "x".repeat(32), PAYOUT_ENCRYPTION_KEY: "ab".repeat(32), PAYMENT_GATEWAYS: "sslcommerz" }), /SSLCOMMERZ_MODE=live/);
   assert.throws(() => parseEnv({ ...base, PAYOUT_ENCRYPTION_KEY: "short" }), /32 bytes/);
   assert.throws(() => parseEnv({ ...base, NODE_ENV: "production" }), /PAYMENT_WEBHOOK_SECRET is required/);
   assert.throws(() => parseEnv({ ...base, NODE_ENV: "production", PAYMENT_WEBHOOK_SECRET: "x".repeat(32) }), /PAYOUT_ENCRYPTION_KEY is required/);
@@ -649,6 +661,104 @@ class FailingGateway extends SandboxGateway {
   override async refund(...a: Parameters<SandboxGateway["refund"]>) { if (this.failRefund) throw new Error("gateway refused the refund"); return super.refund(...a); }
 }
 
+/** a gateway that (like SSLCOMMERZ / Stripe) reports what it was paid */
+class AmountReportingGateway extends SandboxGateway {
+  reported: { amount?: number; currency?: string; channel?: string } = {};
+  constructor() { super({ secret: env.payments.webhookSecret, toleranceSeconds: env.payments.webhookToleranceSeconds, appUrl: env.appUrl }); }
+  override parseEvent(raw: Buffer) { const e = super.parseEvent(raw); return { ...e, ...this.reported }; }
+}
+
+test("a payment event whose amount or currency does not match is ignored — nothing is booked until the right amount arrives", { skip }, async () => {
+  const gw = new AmountReportingGateway();
+  const previous = setGateway(gw);
+  try {
+    const w = await makeWorld();
+    const order = await dbOrder(w);
+    const c = await checkout(w, order.id);
+    assert.equal(c.status, 201, c.text);
+    const paymentId = c.json.data.payment.id as string;
+    const total = Number(order.total);
+
+    const send = async () => { const { rawBody, signature } = gw.buildSignedEvent({ paymentId, outcome: "success" }); return webhook(rawBody.toString("utf8"), signature); };
+    gw.reported = { amount: total - 1, currency: "USD" };
+    const short = await send();
+    assert.equal(short.status, 200);
+    assert.equal(short.json.data.outcome, "ignored");
+    assert.match(short.json.data.note, /does not match/);
+    assert.equal((await paymentOf(paymentId)).status, "PENDING");
+    assert.equal((await orderOf(order.id)).paymentStatus, "PENDING");
+
+    gw.reported = { amount: total, currency: "EUR" }; // right amount, wrong currency
+    assert.equal((await send()).json.data.outcome, "ignored");
+    assert.equal((await paymentOf(paymentId)).status, "PENDING");
+
+    gw.reported = { amount: total, currency: "USD", channel: "bKash" }; // exactly what we asked for
+    assert.equal((await send()).json.data.outcome, "processed");
+    assert.equal((await paymentOf(paymentId)).status, "PAID");
+    // how the customer actually paid is kept and shown on the payment, the order and the receipt
+    assert.equal((await paymentOf(paymentId)).channel, "bKash");
+    assert.equal((await orderOf(order.id)).paymentChannel, "bKash");
+    const mine = await api.get(`/me/payments/${paymentId}`, w.customer.token);
+    assert.equal(mine.json.data.channel, "bKash");
+    assert.match((await api.get(`/payments/${paymentId}/receipt`, w.customer.token)).text, /bKash/);
+  } finally { setGateway(previous); }
+});
+
+/** a minimal gateway: its notifications are our own JSON events, and every call is recorded so the test can see WHO was asked */
+class RecordingGateway implements PaymentGateway {
+  readonly calls: string[] = [];
+  constructor(readonly name: string) {}
+  async createSession(i: Parameters<PaymentGateway["createSession"]>[0]) { this.calls.push("session"); return { sessionId: `${this.name}_${i.paymentId}`, checkoutUrl: `https://${this.name}.test/pay`, expiresAt: new Date(Date.now() + 600_000) }; }
+  verifyWebhook() {}
+  parseEvent(raw: Buffer) { const j = JSON.parse(raw.toString("utf8")); return { id: j.id, type: j.type, occurredAt: new Date(), paymentId: j.paymentId, gatewayRef: j.gatewayRef }; }
+  async refund() { this.calls.push("refund"); return { ref: `${this.name}-refund` }; }
+}
+
+test("two gateways side by side: the customer picks one, each payment stays with its gateway (webhooks, refunds)", { skip }, async () => {
+  const stripe = new RecordingGateway("stripe");
+  const ssl = new RecordingGateway("sslcommerz");
+  const restore = setGateways([stripe, ssl]); // stripe is the default
+  try {
+    const w = await makeWorld();
+    const order = await dbOrder(w);
+    const checkoutVia = (gateway?: string) => api.post("/payments/checkout", w.customer.token, { orderId: order.id, method: "CARD", ...(gateway ? { gateway } : {}) });
+
+    // default → the first gateway; a bad / disabled choice is refused without creating anything
+    const first = await checkoutVia();
+    assert.equal(first.status, 201, first.text);
+    assert.equal(first.json.data.session.provider, "stripe");
+    assert.equal((await checkoutVia("sandbox")).status, 400);
+    assert.equal((await api.post("/payments/checkout", w.customer.token, { orderId: order.id, method: "CARD", gateway: "paypal" })).status, 400);
+
+    // the customer changes their mind: the SAME open attempt moves to the other gateway
+    const second = await checkoutVia("sslcommerz");
+    assert.equal(second.status, 201, second.text);
+    assert.equal(second.json.data.session.provider, "sslcommerz");
+    assert.equal(second.json.data.payment.id, first.json.data.payment.id);
+    const paymentId = second.json.data.payment.id as string;
+    assert.equal((await paymentOf(paymentId)).gateway, "sslcommerz");
+
+    // a notification that reaches the WRONG gateway's endpoint is ignored (default endpoint = stripe)
+    const succeeded = (id: string) => JSON.stringify({ id, type: "payment.succeeded", paymentId, gatewayRef: `BANK-${uniq()}${uniq()}` });
+    const wrong = await webhook(succeeded(`evt_${randomUUID()}`), null);
+    assert.equal(wrong.json.data.outcome, "ignored");
+    assert.equal((await paymentOf(paymentId)).status, "PENDING");
+    // …and the right endpoint books it
+    const ipn = await fetch(`${server.url}/api/v1/payments/sslcommerz/ipn`, { method: "POST", headers: { "Content-Type": "application/json" }, body: succeeded(`evt_${randomUUID()}`) });
+    assert.equal(ipn.status, 200, await ipn.clone().text());
+    assert.equal((await paymentOf(paymentId)).status, "PAID");
+
+    // the refund goes to the gateway that took the money
+    await complete(w, order.id);
+    const r = await api.post(`/orders/${order.id}/refund-request`, w.customer.token, { reason: "<p>please refund</p>", amount: 10 });
+    assert.equal(r.status, 201, r.text);
+    const ok = await api.post(`/admin/refunds/${r.json.data.id}/approve`, admin.token, { note: "ok" });
+    assert.equal(ok.status, 200, ok.text);
+    assert.deepEqual([ssl.calls.includes("refund"), stripe.calls.includes("refund")], [true, false]);
+    await assertBalanced("two-gateway payment + refund");
+  } finally { restore(); }
+});
+
 test("gateway failure at checkout closes the attempt; failure at refund is compensated and retryable", { skip }, async () => {
   const gw = new FailingGateway();
   const previous = setGateway(gw);
@@ -924,7 +1034,7 @@ test("customers see only their own payments; receipts are HTML or JSON for the o
   const mine = await api.get("/me/payments?limit=100", w.customer.token);
   assert.equal(mine.status, 200, mine.text);
   assert.equal(mine.json.data.length, 1);
-  assert.deepEqual(Object.keys(mine.json.data[0]).sort(), ["amount", "createdAt", "currency", "failedAt", "failureReason", "gateway", "gatewayRef", "id", "method", "number", "order", "paidAt", "provider", "receiptNo", "refundable", "refundedAmount", "service", "status"]);
+  assert.deepEqual(Object.keys(mine.json.data[0]).sort(), ["amount", "channel", "createdAt", "currency", "failedAt", "failureReason", "gateway", "gatewayRef", "id", "method", "number", "order", "paidAt", "provider", "receiptNo", "refundable", "refundedAmount", "service", "status"]);
   assert.ok(!("breakdown" in mine.json.data[0]), "customers never see commission figures");
   assert.equal(mine.json.meta.counts.PAID, 1);
   assert.equal((await api.get("/me/payments", stranger.token)).json.data.length, 0);

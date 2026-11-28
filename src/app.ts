@@ -22,10 +22,10 @@ app.use(requestLogger);
 app.use(helmet());
 app.use(cors(corsOptions));
 // The payment webhook is signed over the exact bytes the gateway sent, so keep them for that route only.
-app.use(express.json({
-  limit: "1mb",
-  verify: (req, _res, buf) => { if ((req as express.Request).originalUrl.startsWith("/api/v1/payments/webhook")) (req as express.Request).rawBody = buf; },
-}));
+const keepRaw = (req: express.Request, buf: Buffer) => { if (req.originalUrl.startsWith("/api/v1/payments/webhook") || req.originalUrl.startsWith("/api/v1/payments/sslcommerz")) req.rawBody = buf; };
+app.use(express.json({ limit: "1mb", verify: (req, _res, buf) => keepRaw(req as express.Request, buf) }));
+// SSLCOMMERZ posts its IPN and the browser return as form fields
+app.use(express.urlencoded({ extended: false, limit: "1mb", verify: (req, _res, buf) => keepRaw(req as express.Request, buf) }));
 
 app.get("/", (_req, res) => {
   res.json({

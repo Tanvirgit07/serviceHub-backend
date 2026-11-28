@@ -23,10 +23,13 @@ const createBody = z.object({
   addressId: uuid,
   notes: text(1000).default(""),
   paymentMethod: z.enum(["CARD", "BKASH", "NAGAD", "CASH"]).optional(),
+  /** the customer saw the "you already have this booked" warning and wants another one anyway */
+  confirmDuplicate: z.boolean().optional(),
 }).strict();
 const createOrder = z.object({ body: createBody });
 export type CreateOrderDto = z.infer<typeof createBody>;
 
+const complete = z.object({ params: idParam.shape.params, body: z.object({ code: z.string().trim().regex(/^\d{4}$/, "The completion code has 4 digits").optional() }).strict().default({}) });
 const cancelOptional = z.object({ params: idParam.shape.params, body: z.object({ reason: text(500).default("") }).strict().default({ reason: "" }) });
 const cancelRequired = z.object({ params: idParam.shape.params, body: z.object({ reason: requiredText(500, "reason") }).strict() });
 const reschedule = z.object({ params: idParam.shape.params, body: z.object({ scheduledAt: instant, note: text(500).default("") }).strict() });
@@ -72,4 +75,4 @@ export const adminCalendarQuery = z.object({ ...calendarBase, providerId: uuid.o
 
 const note = z.object({ params: idParam.shape.params, body: z.object({ note: requiredText(1000, "note") }).strict() });
 
-export const bookingValidation = { idParam, createOrder, cancelOptional, cancelRequired, reschedule, assignStaff, rescheduleDecision, saveAvailability, addBlockedDate, note };
+export const bookingValidation = { idParam, createOrder, complete, cancelOptional, cancelRequired, reschedule, assignStaff, rescheduleDecision, saveAvailability, addBlockedDate, note };

@@ -20,6 +20,8 @@ export const toPaymentDto = (p: PaymentRow) => ({
   receiptNo: p.receiptNo,
   status: p.status,
   method: p.method,
+  /** how the customer actually paid ("bKash", "Visa card ••••1111", "Bangla QR"); null for older payments / cash */
+  channel: p.channel,
   amount: num(p.amount),
   currency: p.currency,
   refundedAmount: num(p.refundedAmount),

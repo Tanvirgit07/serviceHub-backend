@@ -66,6 +66,11 @@ model Order {
   total            Decimal             @default(0) @db.Decimal(12, 2)
   paymentStatus    PaymentStatus       @default(UNPAID)
   paymentMethod    PaymentMethod?
+  /// mirrors Payment.channel of the current payment (display only)
+  paymentChannel   String?
+  /// 4-digit code the customer reads out when the work is done; a cash order cannot be completed by the provider without it
+  completionCode   String?
+  completionAttempts Int               @default(0)
   /// snapshot taken when the payment is recognised (paid online / cash collected) — never recomputed
   commissionRate   Decimal?            @db.Decimal(5, 2)
   commissionAmount Decimal?            @db.Decimal(12, 2)

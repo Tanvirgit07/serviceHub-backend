@@ -73,6 +73,15 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   }
 
   // Public URL of the website (used in emails / password-reset links later)
+  // Where the browser / payment gateways reach THIS API (used for return and IPN links). Locally the browser can use localhost; the IPN needs a public https URL (ngrok / your domain).
+  const apiPublicUrl = (source.API_PUBLIC_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");
+  // Base URL for SERVER-TO-SERVER notifications (SSLCOMMERZ IPN). Defaults to API_PUBLIC_URL; locally set it to the ngrok link while the browser keeps using localhost.
+  // Only the origin counts: pasting a full endpoint ("…/api/v1/payments/…") must not produce a doubled path.
+  const webhookText = source.WEBHOOK_PUBLIC_URL?.trim();
+  let webhookPublicUrl = apiPublicUrl;
+  if (webhookText) {
+    try { webhookPublicUrl = new URL(webhookText).origin; } catch { throw new Error("WEBHOOK_PUBLIC_URL must be a full URL such as https://your-name.ngrok-free.app"); }
+  }
   const appUrl = (source.APP_URL?.trim() || "http://localhost:3000").replace(/\/+$/, "");
 
   // Rate limiting for /auth (per IP)
@@ -96,8 +105,26 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   if (!Number.isInteger(trustProxy) || trustProxy < 0) throw new Error("TRUST_PROXY must be 0 or a positive integer");
 
   // Payments (Phase 7). Dev/test fall back to fixed keys so the suite and local demos work without setup; production must set real ones.
-  const gateway = (source.PAYMENT_GATEWAY?.trim().toLowerCase() || "sandbox");
-  if (gateway !== "sandbox") throw new Error('PAYMENT_GATEWAY must be "sandbox" (no other gateway adapter is installed yet — see README "Plugging in a real gateway")');
+  // PAYMENT_GATEWAYS = comma list of the gateways that run side by side (the first is the default); PAYMENT_GATEWAY (one name) still works.
+  const KNOWN_GATEWAYS = ["sandbox", "stripe", "sslcommerz"] as const;
+  const gateways = [...new Set((source.PAYMENT_GATEWAYS?.trim() || source.PAYMENT_GATEWAY?.trim() || "sandbox").toLowerCase().split(",").map((g) => g.trim()).filter(Boolean))];
+  const unknown = gateways.filter((g) => !(KNOWN_GATEWAYS as readonly string[]).includes(g));
+  if (unknown.length || gateways.length === 0) throw new Error(`PAYMENT_GATEWAY(S) must be a list of: ${KNOWN_GATEWAYS.join(", ")}${unknown.length ? ` (got "${unknown.join(", ")}")` : ""}`);
+  if (gateways.includes("sandbox") && gateways.length > 1) throw new Error('The fake "sandbox" gateway cannot be combined with real gateways');
+  const gateway = gateways[0]!;
+  // Stripe (card payments). sk_test_… keys = test mode (no real money). The webhook secret (whsec_…) comes from the Stripe Dashboard / `stripe listen`.
+  const stripe = { secretKey: source.STRIPE_SECRET_KEY?.trim() || "", webhookSecret: source.STRIPE_WEBHOOK_SECRET?.trim() || "" };
+  if (gateways.includes("stripe")) {
+    if (!/^(sk|rk)_(test|live)_/.test(stripe.secretKey)) throw new Error("STRIPE_SECRET_KEY (sk_test_… or sk_live_…) is required when Stripe is enabled");
+    if (!stripe.webhookSecret.startsWith("whsec_")) throw new Error("STRIPE_WEBHOOK_SECRET (whsec_…) is required when Stripe is enabled");
+    if (nodeEnv === "production" && stripe.secretKey.includes("_test_")) throw new Error("A Stripe test key cannot be used in production");
+  }
+  // SSLCOMMERZ (Bangladesh: cards, mobile banking, Bangla QR). Sandbox until SSLCOMMERZ_MODE=live (live needs the live store credentials).
+  const sslcommerz = { storeId: source.SSLCOMMERZ_STORE_ID?.trim() || "", storePassword: source.SSLCOMMERZ_STORE_PASSWORD?.trim() || "", live: source.SSLCOMMERZ_MODE?.trim().toLowerCase() === "live" };
+  if (gateways.includes("sslcommerz")) {
+    if (!sslcommerz.storeId || !sslcommerz.storePassword) throw new Error("SSLCOMMERZ_STORE_ID and SSLCOMMERZ_STORE_PASSWORD are required when SSLCOMMERZ is enabled");
+    if (nodeEnv === "production" && !sslcommerz.live) throw new Error("SSLCOMMERZ_MODE=live is required in production (the sandbox cannot take real payments)");
+  }
   const webhookSecret = source.PAYMENT_WEBHOOK_SECRET?.trim() || (nodeEnv === "production" ? "" : "dev-only-payment-webhook-secret");
   if (!webhookSecret) throw new Error("PAYMENT_WEBHOOK_SECRET is required in production");
   if (nodeEnv === "production" && webhookSecret.length < 32) throw new Error("PAYMENT_WEBHOOK_SECRET must be at least 32 characters");
@@ -108,7 +135,7 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
     payoutKey = /^[0-9a-f]{64}$/i.test(keyText) ? Buffer.from(keyText, "hex") : Buffer.from(keyText, "base64");
     if (payoutKey.length !== 32) throw new Error("PAYOUT_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64)");
   } else payoutKey = createHash("sha256").update("servicehub-dev-only-payout-key").digest();
-  const payments = { gateway, webhookSecret, webhookToleranceSeconds: toPositiveInt(source.PAYMENT_WEBHOOK_TOLERANCE_SECONDS, 300, "PAYMENT_WEBHOOK_TOLERANCE_SECONDS"), payoutEncryptionKey: payoutKey };
+  const payments = { gateway, gateways, stripe, sslcommerz, webhookSecret, webhookToleranceSeconds: toPositiveInt(source.PAYMENT_WEBHOOK_TOLERANCE_SECONDS, 300, "PAYMENT_WEBHOOK_TOLERANCE_SECONDS"), payoutEncryptionKey: payoutKey };
 
   // Notifications (Phase 9). E-mail is optional: without SMTP settings the queue keeps the rows as PENDING and nothing is sent.
   const adminUrl = (source.ADMIN_URL?.trim() || "http://localhost:3001").replace(/\/+$/, "");
@@ -146,6 +173,8 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
     cloudinary: cloud,
     corsOrigins,
     appUrl,
+    apiPublicUrl,
+    webhookPublicUrl,
     adminUrl,
     notifications,
     subscriptions,
