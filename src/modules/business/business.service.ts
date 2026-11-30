@@ -1,6 +1,9 @@
+import { randomBytes } from "node:crypto";
+import { env } from "../../config/env.js";
+import { enqueueEmail } from "../notifications/outbox.js";
 import { notifyVerificationQueued } from "./business.notify.js";
 import { assertWithinPlan } from "../subscriptions/plan.shared.js";
-import type { Prisma } from "../../generated/prisma/client.js";
+import type { Prisma, StaffMember, StaffPayType, StaffRole } from "../../generated/prisma/client.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
 import { assertUploadConfigured } from "../../utils/cloudinaryGuard.js";
@@ -52,7 +55,7 @@ const getOwnRow = async (accountId: string) => {
   return b;
 };
 const requireOwn = async (accountId: string) => {
-  const b = await prisma.businessProfile.findUnique({ where: { accountId }, select: { id: true, status: true, logoUrl: true, coverUrl: true } });
+  const b = await prisma.businessProfile.findUnique({ where: { accountId }, select: { id: true, businessName: true, status: true, logoUrl: true, coverUrl: true } });
   if (!b) throw new AppError("Create your business profile first.", 404);
   return b;
 };
@@ -168,20 +171,237 @@ const saveSettings = async (accountId: string, value: BusinessSettingsValue) => 
 };
 
 /* ------------------------------------ staff ------------------------------------ */
-type StaffInput = Partial<{ name: string; role: "MANAGER" | "TECHNICIAN" | "CLEANER" | "SUPPORT"; phone: string | null; email: string | null; status: "ACTIVE" | "ON_LEAVE" | "INACTIVE"; avatarUrl: string | null }>;
-const listStaff = async (accountId: string) => prisma.staffMember.findMany({ where: { business: { accountId } }, orderBy: [{ status: "asc" }, { name: "asc" }] });
-const createStaff = async (accountId: string, input: StaffInput & { name: string; role: "MANAGER" | "TECHNICIAN" | "CLEANER" | "SUPPORT" }) => {
+type StaffInput = Partial<{
+  name: string;
+  role: StaffRole;
+  skills: string[];
+  phone: string | null;
+  email: string | null;
+  status: "ACTIVE" | "ON_LEAVE" | "INACTIVE";
+  payType: StaffPayType;
+  payAmount: number;
+  avatarUrl: string | null;
+}>;
+
+const staffInviteUrl = (token: string) => `${env.appUrl}/invite/staff?token=${token}`;
+
+const toStaffDto = (s: StaffMember) => ({
+  id: s.id,
+  businessId: s.businessId,
+  accountId: s.accountId,
+  name: s.name,
+  role: s.role,
+  skills: s.skills,
+  phone: s.phone,
+  email: s.email,
+  status: s.status,
+  payType: s.payType,
+  payAmount: Number(s.payAmount),
+  avatarUrl: s.avatarUrl,
+  accountLinked: Boolean(s.accountId),
+  invitePending: Boolean(s.inviteToken && s.inviteExpiresAt && s.inviteExpiresAt > new Date()),
+  inviteUrl: s.inviteToken && s.inviteExpiresAt && s.inviteExpiresAt > new Date() ? staffInviteUrl(s.inviteToken) : null,
+  invitedAt: s.invitedAt,
+  joinedAt: s.joinedAt,
+  createdAt: s.createdAt,
+  updatedAt: s.updatedAt,
+});
+
+export const assertSingleActiveCompany = async (email: string | null | undefined, businessId: string, excludeStaffId?: string) => {
+  const clean = email?.trim().toLowerCase();
+  if (!clean) return;
+  const activeElsewhere = await prisma.staffMember.findFirst({
+    where: {
+      email: { equals: clean, mode: "insensitive" },
+      status: "ACTIVE",
+      businessId: { not: businessId },
+      ...(excludeStaffId ? { id: { not: excludeStaffId } } : {}),
+    },
+    select: { business: { select: { businessName: true } } },
+  });
+  if (activeElsewhere) {
+    throw new AppError(`This person is already active with ${activeElsewhere.business.businessName}. They must be set to INACTIVE there first.`, 409);
+  }
+};
+
+const listStaff = async (accountId: string) => {
+  const rows = await prisma.staffMember.findMany({ where: { business: { accountId } }, orderBy: [{ status: "asc" }, { name: "asc" }] });
+  return rows.map(toStaffDto);
+};
+
+const createStaff = async (accountId: string, input: StaffInput & { name: string; role: StaffRole }) => {
   const biz = await requireOwn(accountId);
   await assertWithinPlan(accountId, "staff"); // Phase 11: plan limit on team members
-  return prisma.staffMember.create({ data: { ...input, businessId: biz.id } });
+  const status = input.status ?? "ACTIVE";
+  if (status === "ACTIVE") await assertSingleActiveCompany(input.email, biz.id);
+
+  const inviteToken = input.email?.trim() ? randomBytes(24).toString("hex") : null;
+  const inviteExpiresAt = inviteToken ? new Date(Date.now() + 7 * 24 * 60 * 60_000) : null;
+
+  const created = await prisma.staffMember.create({
+    data: {
+      businessId: biz.id,
+      name: input.name.trim(),
+      role: input.role,
+      skills: input.skills ?? [],
+      phone: input.phone?.trim() || null,
+      email: input.email?.trim().toLowerCase() || null,
+      status,
+      payType: input.payType ?? "FIXED_MONTHLY",
+      payAmount: input.payAmount ?? 0,
+      avatarUrl: input.avatarUrl ?? null,
+      inviteToken,
+      inviteExpiresAt,
+      invitedAt: inviteToken ? new Date() : null,
+    },
+  });
+
+  if (inviteToken && created.email) {
+    const link = staffInviteUrl(inviteToken);
+    await enqueueEmail({
+      to: created.email,
+      subject: `You're invited to join ${biz.businessName} on ServiceHub`,
+      body: `Hi ${created.name},\n\n${biz.businessName} added you to their team on ServiceHub.\n\nSet your password and open your Staff Portal here:\n${link}\n\nThis link expires in 7 days.\n\n— ServiceHub`,
+    }).catch(() => undefined);
+  }
+
+  return toStaffDto(created);
 };
+
 const findStaff = async (accountId: string, id: string) => {
-  const s = await prisma.staffMember.findFirst({ where: { id, business: { accountId } } }); // ownership is part of the query
+  const s = await prisma.staffMember.findFirst({ where: { id, business: { accountId } }, include: { business: { select: { id: true, businessName: true } } } }); // ownership is part of the query
   if (!s) throw new AppError("Staff member not found", 404);
   return s;
 };
-const updateStaff = async (accountId: string, id: string, input: StaffInput) => { await findStaff(accountId, id); return prisma.staffMember.update({ where: { id }, data: input }); };
+
+const updateStaff = async (accountId: string, id: string, input: StaffInput) => {
+  const current = await findStaff(accountId, id);
+  const nextStatus = input.status ?? current.status;
+  const nextEmail = input.email !== undefined ? input.email?.trim().toLowerCase() || null : current.email;
+  if (nextStatus === "ACTIVE") await assertSingleActiveCompany(nextEmail, current.businessId, current.id);
+
+  const updated = await prisma.staffMember.update({
+    where: { id },
+    data: {
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.role !== undefined ? { role: input.role } : {}),
+      ...(input.skills !== undefined ? { skills: input.skills } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone?.trim() || null } : {}),
+      ...(input.email !== undefined ? { email: nextEmail } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.payType !== undefined ? { payType: input.payType } : {}),
+      ...(input.payAmount !== undefined ? { payAmount: input.payAmount } : {}),
+      ...(input.avatarUrl !== undefined ? { avatarUrl: input.avatarUrl } : {}),
+    },
+  });
+  return toStaffDto(updated);
+};
+
 const deleteStaff = async (accountId: string, id: string) => { await findStaff(accountId, id); await prisma.staffMember.delete({ where: { id } }); };
+
+const sendStaffInvite = async (accountId: string, id: string) => {
+  const staff = await findStaff(accountId, id);
+  if (!staff.email) throw new AppError("Add an email address to this staff member before sending an invite.", 400);
+  if (staff.accountId) throw new AppError("This staff member has already linked their account.", 409);
+
+  const inviteToken = randomBytes(24).toString("hex");
+  const inviteExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000);
+  await prisma.staffMember.update({
+    where: { id: staff.id },
+    data: { inviteToken, inviteExpiresAt, invitedAt: new Date() },
+  });
+
+  const inviteUrl = staffInviteUrl(inviteToken);
+  await enqueueEmail({
+    to: staff.email,
+    subject: `You're invited to join ${staff.business.businessName} on ServiceHub`,
+    body: `Hi ${staff.name},\n\nOpen this link to activate your Staff Portal account for ${staff.business.businessName}:\n${inviteUrl}\n\nThis link expires in 7 days.\n\n— ServiceHub`,
+  }).catch(() => undefined);
+
+  return { inviteToken, inviteUrl, expiresAt: inviteExpiresAt };
+};
+
+const getPayrollSummary = async (accountId: string) => {
+  const biz = await requireOwn(accountId);
+  const [staffRows, ledgerAgg, completedCounts] = await Promise.all([
+    prisma.staffMember.findMany({ where: { businessId: biz.id }, orderBy: [{ status: "asc" }, { name: "asc" }] }),
+    prisma.staffLedgerEntry.groupBy({
+      by: ["staffId", "status"],
+      where: { businessId: biz.id },
+      _sum: { amount: true },
+    }),
+    prisma.order.groupBy({
+      by: ["assignedStaffId"],
+      where: { providerId: accountId, status: "COMPLETED", assignedStaffId: { not: null } },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const byStaff = new Map<string, { unpaid: number; paid: number }>();
+  for (const row of ledgerAgg) {
+    const cur = byStaff.get(row.staffId) ?? { unpaid: 0, paid: 0 };
+    const amt = Number(row._sum.amount ?? 0);
+    if (row.status === "UNPAID") cur.unpaid += amt;
+    else cur.paid += amt;
+    byStaff.set(row.staffId, cur);
+  }
+  const jobMap = new Map(completedCounts.map((c) => [c.assignedStaffId!, c._count._all]));
+
+  return staffRows.map((s) => {
+    const totals = byStaff.get(s.id) ?? { unpaid: 0, paid: 0 };
+    return {
+      ...toStaffDto(s),
+      unpaidAmount: Number(totals.unpaid.toFixed(2)),
+      paidAmount: Number(totals.paid.toFixed(2)),
+      completedJobs: jobMap.get(s.id) ?? 0,
+    };
+  });
+};
+
+const getStaffLedger = async (accountId: string, id: string) => {
+  const staff = await findStaff(accountId, id);
+  const entries = await prisma.staffLedgerEntry.findMany({
+    where: { staffId: staff.id },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  return entries.map((e) => ({ ...e, amount: Number(e.amount) }));
+};
+
+const recordStaffPayout = async (
+  accountId: string,
+  id: string,
+  input: { mode: "SETTLE_EARNINGS" | "SALARY" | "BONUS"; amount?: number; note?: string },
+) => {
+  const staff = await findStaff(accountId, id);
+  const now = new Date();
+  if (input.mode === "SETTLE_EARNINGS") {
+    const unpaid = await prisma.staffLedgerEntry.findMany({
+      where: { staffId: staff.id, status: "UNPAID" },
+      select: { id: true, amount: true },
+    });
+    if (!unpaid.length) throw new AppError("No unpaid earnings to settle for this staff member.", 409);
+    const total = unpaid.reduce((s, e) => s + Number(e.amount), 0);
+    await prisma.staffLedgerEntry.updateMany({
+      where: { staffId: staff.id, status: "UNPAID" },
+      data: { status: "PAID", paidAt: now },
+    });
+    return { settledCount: unpaid.length, total: Number(total.toFixed(2)) };
+  }
+
+  const entry = await prisma.staffLedgerEntry.create({
+    data: {
+      staffId: staff.id,
+      businessId: staff.businessId,
+      type: input.mode,
+      amount: input.amount ?? 0,
+      status: "PAID",
+      paidAt: now,
+      note: input.note?.trim() || `${input.mode === "SALARY" ? "Salary" : "Bonus"} paid by agency`,
+    },
+  });
+  return { ...entry, amount: Number(entry.amount) };
+};
 
 /* ------------------------------------ public ------------------------------------ */
 /** Only VERIFIED businesses are public. `id` may be the business id or the owner's account id. */
@@ -208,5 +428,5 @@ export const isBusinessVerified = async (accountId: string) =>
 
 export const businessService = {
   getProfile, saveProfile, uploadBusinessImage, addDocument, removeDocument, getSettings, saveSettings,
-  listStaff, createStaff, updateStaff, deleteStaff, getPublicProfile,
+  listStaff, createStaff, updateStaff, deleteStaff, sendStaffInvite, getPayrollSummary, getStaffLedger, recordStaffPayout, getPublicProfile,
 };

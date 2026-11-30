@@ -22,8 +22,12 @@ providerBusinessRouter.delete("/documents/:id", validateRequest(v.idParam), c.re
 /** /provider/staff */
 export const providerStaffRouter = Router();
 providerStaffRouter.use(authMiddleware, authorize("PROVIDER"));
+providerStaffRouter.get("/payroll/summary", c.getPayrollSummary);
 providerStaffRouter.get("/", c.listStaff);
 providerStaffRouter.post("/", validateRequest(v.staffCreate), c.createStaff);
+providerStaffRouter.post("/:id/invite", validateRequest(v.idParam), c.sendStaffInvite);
+providerStaffRouter.get("/:id/ledger", validateRequest(v.idParam), c.getStaffLedger);
+providerStaffRouter.post("/:id/payout", validateRequest(v.staffPayout), c.recordStaffPayout);
 providerStaffRouter.patch("/:id", validateRequest(v.staffUpdate), c.updateStaff);
 providerStaffRouter.delete("/:id", validateRequest(v.idParam), c.deleteStaff);
 

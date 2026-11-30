@@ -44,6 +44,8 @@ model BusinessProfile {
   documents          BusinessDocument[]
   events             VerificationEvent[]
   staff              StaffMember[]
+  jobPosts           StaffJobPost[]
+  ledgerEntries      StaffLedgerEntry[]
   settings           BusinessSettings?
   reviews            Review[]
 
@@ -109,6 +111,13 @@ enum StaffRole {
   TECHNICIAN
   CLEANER
   SUPPORT
+  PLUMBER
+  ELECTRICIAN
+  PAINTER
+  CARPENTER
+  APPLIANCE_TECH
+  HELPER
+  SPECIALIST
 }
 
 enum StaffStatus {
@@ -117,22 +126,133 @@ enum StaffStatus {
   INACTIVE
 }
 
+enum StaffPayType {
+  FIXED_MONTHLY
+  FIXED_DAILY
+  PERCENTAGE
+  PER_JOB
+}
+
 model StaffMember {
-  id         String          @id @default(uuid())
-  businessId String
-  name       String
-  role       StaffRole       @default(TECHNICIAN)
-  phone      String?
-  email      String?
-  status     StaffStatus     @default(ACTIVE)
-  avatarUrl  String?
-  joinedAt   DateTime        @default(now())
-  createdAt  DateTime        @default(now())
-  updatedAt  DateTime        @updatedAt
-  business   BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  orders     Order[]
+  id              String             @id @default(uuid())
+  businessId      String
+  accountId       String?            @unique
+  name            String
+  role            StaffRole          @default(TECHNICIAN)
+  skills          String[]           @default([])
+  phone           String?
+  email           String?
+  status          StaffStatus        @default(ACTIVE)
+  payType         StaffPayType       @default(FIXED_MONTHLY)
+  payAmount       Decimal            @default(0) @db.Decimal(12, 2)
+  avatarUrl       String?
+  inviteToken     String?            @unique
+  inviteExpiresAt DateTime?
+  invitedAt       DateTime?
+  joinedAt        DateTime           @default(now())
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  business        BusinessProfile    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  account         Account?           @relation("StaffAccount", fields: [accountId], references: [id], onDelete: SetNull)
+  orders          Order[]
+  ledgerEntries   StaffLedgerEntry[]
 
   @@index([businessId, status])
+  @@index([email])
+}
+
+enum StaffLedgerType {
+  EARNING
+  SALARY
+  BONUS
+  PAYOUT
+  ADJUSTMENT
+}
+
+enum StaffLedgerStatus {
+  UNPAID
+  PAID
+}
+
+model StaffLedgerEntry {
+  id          String            @id @default(uuid())
+  staffId     String
+  businessId  String
+  orderId     String?
+  orderNumber String?
+  type        StaffLedgerType
+  amount      Decimal           @db.Decimal(12, 2)
+  status      StaffLedgerStatus @default(UNPAID)
+  note        String            @default("")
+  paidAt      DateTime?
+  createdAt   DateTime          @default(now())
+  staff       StaffMember       @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  business    BusinessProfile   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([staffId, status, createdAt])
+  @@index([businessId, createdAt])
+  @@index([orderId])
+}
+
+enum JobPostStatus {
+  OPEN
+  CLOSED
+  PAUSED
+  MODERATED
+}
+
+model StaffJobPost {
+  id             String                @id @default(uuid())
+  businessId     String
+  title          String
+  role           StaffRole             @default(TECHNICIAN)
+  skills         String[]              @default([])
+  description    String
+  requirements   String                @default("")
+  workAreas      String[]              @default([])
+  payType        StaffPayType          @default(FIXED_MONTHLY)
+  payAmount      Decimal               @default(0) @db.Decimal(12, 2)
+  openings       Int                   @default(1)
+  filledCount    Int                   @default(0)
+  status         JobPostStatus         @default(OPEN)
+  moderationNote String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  business       BusinessProfile       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  applications   StaffJobApplication[]
+
+  @@index([status, createdAt])
+  @@index([businessId, status])
+}
+
+enum JobApplicationStatus {
+  PENDING
+  SHORTLISTED
+  HIRED
+  REJECTED
+}
+
+model StaffJobApplication {
+  id              String               @id @default(uuid())
+  jobPostId       String
+  applicantName   String
+  phone           String
+  email           String
+  experienceYears Int                  @default(0)
+  workAreas       String[]             @default([])
+  skills          String[]             @default([])
+  nidNumber       String?
+  coverNote       String               @default("")
+  resumeUrl       String?
+  status          JobApplicationStatus @default(PENDING)
+  reviewNote      String?
+  hiredStaffId    String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  jobPost         StaffJobPost         @relation(fields: [jobPostId], references: [id], onDelete: Cascade)
+
+  @@unique([jobPostId, email])
+  @@index([jobPostId, status, createdAt])
 }
 
 /// Hours, booking rules, pricing, accepted payments, notification prefs — same shape the provider "Business Settings" page uses.

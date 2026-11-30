@@ -35,6 +35,7 @@ const cancelRequired = z.object({ params: idParam.shape.params, body: z.object({
 const reschedule = z.object({ params: idParam.shape.params, body: z.object({ scheduledAt: instant, note: text(500).default("") }).strict() });
 
 /* ---------------------------------- provider actions ---------------------------------- */
+const acceptOrder = z.object({ params: idParam.shape.params, body: z.object({ staffId: uuid.nullish() }).strict().default({}) });
 const assignStaff = z.object({ params: idParam.shape.params, body: z.object({ staffId: uuid.nullable() }).strict() });
 const rescheduleDecision = z.object({ params: idParam.shape.params, body: z.object({ note: text(500).default("") }).strict().default({ note: "" }) });
 
@@ -75,4 +76,4 @@ export const adminCalendarQuery = z.object({ ...calendarBase, providerId: uuid.o
 
 const note = z.object({ params: idParam.shape.params, body: z.object({ note: requiredText(1000, "note") }).strict() });
 
-export const bookingValidation = { idParam, createOrder, complete, cancelOptional, cancelRequired, reschedule, assignStaff, rescheduleDecision, saveAvailability, addBlockedDate, note };
+export const bookingValidation = { idParam, createOrder, acceptOrder, complete, cancelOptional, cancelRequired, reschedule, assignStaff, rescheduleDecision, saveAvailability, addBlockedDate, note };

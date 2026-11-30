@@ -43,6 +43,7 @@ model Account {
   disputesAsProvider Dispute[]            @relation("DisputeProvider")
   disputesAssigned   Dispute[]            @relation("DisputeAssignee")
   subscription       Subscription?        @relation("ProviderSubscription")
+  staffProfile       StaffMember?         @relation("StaffAccount")
 
   @@index([role, status])
   @@index([adminRoleId])
@@ -52,6 +53,7 @@ enum Role {
   CUSTOMER
   PROVIDER
   ADMIN
+  STAFF
 }
 
 enum AccountStatus {

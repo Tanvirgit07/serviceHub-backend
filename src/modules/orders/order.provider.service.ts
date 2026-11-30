@@ -39,7 +39,7 @@ const STEPS: Record<Action, Step> = {
 };
 
 /** A cash job is completed only with the customer's 4-digit code (proof that the customer is there, the work is done and the cash changed hands). */
-const verifyCompletionCode = async (order: Order, code: string | undefined) => {
+export const verifyCompletionCode = async (order: Order, code: string | undefined) => {
   if (order.completionAttempts >= MAX_CODE_ATTEMPTS) throw new AppError("Too many wrong codes. Ask the customer to contact support — the booking is completed automatically if nobody reports a problem.", 409, "COMPLETION_CODE_LOCKED");
   if (!code) throw new AppError("Ask the customer for their 4-digit completion code and enter it to finish this cash job.", 400, "COMPLETION_CODE_REQUIRED");
   if (codesMatch(code, order.completionCode!)) return;
@@ -48,12 +48,56 @@ const verifyCompletionCode = async (order: Order, code: string | undefined) => {
   throw new AppError(left > 0 ? `That code is not correct. ${left} ${left === 1 ? "try" : "tries"} left.` : "That code is not correct and the limit is reached. Ask the customer to contact support.", 400, "COMPLETION_CODE_INVALID");
 };
 
+/** Validate that `staffId` belongs to this provider's business, is ACTIVE, and has no overlapping booking. */
+const assertStaffAvailable = async (providerId: string, order: Order, staffId: string) => {
+  const staff = await prisma.staffMember.findFirst({ where: { id: staffId, business: { accountId: providerId } } });
+  if (!staff) throw new AppError("Staff member not found", 404);
+  if (staff.status !== "ACTIVE") throw new AppError("This staff member is not active", 409);
+  if (order.scheduledAt && order.endsAt) {
+    const clash = await prisma.order.findFirst({
+      where: { assignedStaffId: staffId, id: { not: order.id }, status: { in: [...ACTIVE_STATUSES] }, scheduledAt: { lt: order.endsAt }, endsAt: { gt: order.scheduledAt } },
+      select: { number: true },
+    });
+    if (clash) throw new AppError(`${staff.name} is already assigned to ${clash.number} at that time`, 409);
+  }
+  return staff;
+};
+
 /** accept | decline | cancel | start | complete | no_show — the provider of that order only. `reason` is required for decline and cancel (checked by the validation). */
-const act = async (providerId: string, id: string, action: Action, reason = "", code?: string) => {
+const act = async (providerId: string, id: string, action: Action, reason = "", code?: string, staffId?: string | null) => {
   const order = await findOwn(providerId, id);
   const step = STEPS[action];
   if (!step.from.includes(order.status)) throw new AppError(`An order that is ${noun(order.status)} cannot be ${step.verb}`, 409);
   if (action === "no_show" && order.scheduledAt && order.scheduledAt.getTime() > Date.now()) throw new AppError("A no-show can only be recorded once the booking time has passed", 409);
+
+  if (action === "accept") {
+    const biz = await prisma.businessProfile.findUnique({ where: { accountId: providerId }, select: { businessType: true } });
+    if (biz?.businessType === "COMPANY" && !staffId) {
+      throw new AppError("Please assign a staff member when accepting this booking.", 400, "STAFF_REQUIRED");
+    }
+  }
+
+  if ((action === "start" || (action === "complete" && order.status === "CONFIRMED")) && !order.assignedStaffId) {
+    const biz = await prisma.businessProfile.findUnique({ where: { accountId: providerId }, select: { businessType: true } });
+    if (biz?.businessType === "COMPANY") {
+      throw new AppError("Please assign a staff member before starting this job.", 409, "STAFF_REQUIRED");
+    }
+  }
+
+  if ((action === "start" || action === "complete") && order.paymentMethod !== "CASH" && order.paymentStatus !== "PAID") {
+    throw new AppError(
+      action === "start"
+        ? "Customer must complete online payment before starting this job."
+        : "Customer must complete online payment before this job can be marked as completed.",
+      409,
+      "PAYMENT_REQUIRED",
+    );
+  }
+
+  let assignedStaffName: string | undefined;
+  if (action === "accept" && staffId) {
+    assignedStaffName = (await assertStaffAvailable(providerId, order, staffId)).name;
+  }
 
   if (action === "complete" && isCashCodeOrder(order)) await verifyCompletionCode(order, code);
 
@@ -62,8 +106,10 @@ const act = async (providerId: string, id: string, action: Action, reason = "", 
     step.to === "CANCELLED" ? { cancelledAt: now, cancelledBy: "PROVIDER", cancelReason: reason }
     : step.to === "IN_PROGRESS" ? { startedAt: now }
     : step.to === "COMPLETED" ? { completedAt: now, startedAt: order.startedAt ?? now }
+    : action === "accept" && staffId ? { assignedStaffId: staffId }
     : undefined;
-  await applyTransition(order, step.to, await getActor(providerId, "PROVIDER"), { type: step.type, title: step.title, note: reason, data });
+  const note = assignedStaffName ? `Assigned to ${assignedStaffName}` : reason;
+  await applyTransition(order, step.to, await getActor(providerId, "PROVIDER"), { type: step.type, title: step.title, note, data });
   return get(providerId, id);
 };
 
@@ -74,19 +120,7 @@ const assignStaff = async (providerId: string, id: string, staffId: string | nul
   const actor = await getActor(providerId, "PROVIDER");
 
   let staffName = "";
-  if (staffId) {
-    const staff = await prisma.staffMember.findFirst({ where: { id: staffId, business: { accountId: providerId } } });
-    if (!staff) throw new AppError("Staff member not found", 404);
-    if (staff.status !== "ACTIVE") throw new AppError("This staff member is not active", 409);
-    staffName = staff.name;
-    if (order.scheduledAt && order.endsAt) {
-      const clash = await prisma.order.findFirst({
-        where: { assignedStaffId: staffId, id: { not: order.id }, status: { in: [...ACTIVE_STATUSES] }, scheduledAt: { lt: order.endsAt }, endsAt: { gt: order.scheduledAt } },
-        select: { number: true },
-      });
-      if (clash) throw new AppError(`${staff.name} is already assigned to ${clash.number} at that time`, 409);
-    }
-  }
+  if (staffId) staffName = (await assertStaffAvailable(providerId, order, staffId)).name;
   const event = await prisma.$transaction(async (tx) => {
     const res = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { assignedStaffId: staffId } });
     if (res.count !== 1) throw new AppError("This order was just changed by someone else. Refresh and try again.", 409);

@@ -6,7 +6,7 @@ import { prisma } from "../../config/prisma.js";
 import { env } from "../../config/env.js";
 import AppError from "../../errors/AppError.js";
 import { logger } from "../../utils/logger.js";
-import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto } from "./auth.validation.js";
+import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto, AcceptStaffInviteDto } from "./auth.validation.js";
 import {
   assertAccountUsable, createResetToken, findValidResetToken, issueTokens, resetLink, revokeAllSessions, toAccountDto,
 } from "./auth.helpers.js";
@@ -131,4 +131,103 @@ const resetPassword = async ({ token, password }: ResetPasswordDto) => {
   return null;
 };
 
-export const authService = { signup, signin, adminSignin, refreshAccessToken, logout, forgotPassword, resetPassword };
+const getStaffInvite = async (token: string) => {
+  const staff = await prisma.staffMember.findUnique({
+    where: { inviteToken: token },
+    include: { business: { select: { id: true, businessName: true, logoUrl: true, city: true } } },
+  });
+  if (!staff || !staff.inviteExpiresAt || staff.inviteExpiresAt < new Date()) {
+    throw new AppError("This invitation link is invalid or has expired.", 400);
+  }
+  return {
+    staffId: staff.id,
+    name: staff.name,
+    email: staff.email,
+    phone: staff.phone,
+    role: staff.role,
+    businessName: staff.business.businessName,
+    businessLogo: staff.business.logoUrl,
+    city: staff.business.city,
+    alreadyLinked: Boolean(staff.accountId),
+  };
+};
+
+const acceptStaffInvite = async ({ token, password, name, phone }: AcceptStaffInviteDto) => {
+  const staff = await prisma.staffMember.findUnique({
+    where: { inviteToken: token },
+    include: { business: { select: { id: true, businessName: true } } },
+  });
+  if (!staff || !staff.inviteExpiresAt || staff.inviteExpiresAt < new Date()) {
+    throw new AppError("This invitation link is invalid or has expired.", 400);
+  }
+  if (!staff.email) {
+    throw new AppError("This staff profile does not have an email address. Ask your manager to add your email first.", 400);
+  }
+
+  const email = normalizeEmail(staff.email);
+  const passwordHash = await bcrypt.hash(password, 12);
+
+  const account = await prisma.$transaction(async (tx) => {
+    const existing = await tx.account.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+    });
+
+    if (existing && existing.role !== "STAFF") {
+      throw new AppError("This email is already registered on ServiceHub as a non-staff account. Ask your manager to use a separate staff email.", 409);
+    }
+
+    if (existing) {
+      const activeElsewhere = await tx.staffMember.findFirst({
+        where: { accountId: existing.id, id: { not: staff.id }, status: "ACTIVE" },
+        select: { business: { select: { businessName: true } } },
+      });
+      if (activeElsewhere) {
+        throw new AppError(`This account is already active with ${activeElsewhere.business.businessName}. They must be set to INACTIVE there first.`, 409);
+      }
+    }
+
+    const acc = existing
+      ? await tx.account.update({
+          where: { id: existing.id },
+          data: {
+            password: passwordHash,
+            status: "ACTIVE",
+            emailVerifiedAt: existing.emailVerifiedAt ?? new Date(),
+            name: name?.trim() || staff.name,
+            phone: phone?.trim() || staff.phone || existing.phone,
+            lastActiveAt: new Date(),
+          },
+        })
+      : await tx.account.create({
+          data: {
+            name: name?.trim() || staff.name,
+            email,
+            password: passwordHash,
+            role: "STAFF",
+            status: "ACTIVE",
+            phone: phone?.trim() || staff.phone,
+            avatarUrl: staff.avatarUrl,
+            emailVerifiedAt: new Date(),
+            lastActiveAt: new Date(),
+          },
+        });
+
+    await tx.staffMember.update({
+      where: { id: staff.id },
+      data: {
+        accountId: acc.id,
+        name: name?.trim() || staff.name,
+        phone: phone?.trim() || staff.phone,
+        inviteToken: null,
+        inviteExpiresAt: null,
+      },
+    });
+
+    return acc;
+  });
+
+  const tokens = await issueTokens(account);
+  return { ...tokens, account: toAccountDto(account) };
+};
+
+export const authService = { signup, signin, adminSignin, refreshAccessToken, logout, forgotPassword, resetPassword, getStaffInvite, acceptStaffInvite };

@@ -97,7 +97,7 @@ export const addEvent = (
 export interface TransitionOptions {
   type: string; title: string; note?: string;
   /** extra columns written together with the status (completedAt, cancelReason, …) */
-  data?: Prisma.OrderUpdateManyMutationInput;
+  data?: Prisma.OrderUncheckedUpdateManyInput;
 }
 
 export const assertTransition = (from: OrderStatus, to: OrderStatus) => {
@@ -121,7 +121,32 @@ export const applyTransition = async (order: Pick<Order, "id" | "status">, to: O
     const event = await addEvent(tx, order.id, actor, { type: o.type, title: o.title, note: o.note, fromStatus: order.status, toStatus: to });
     // money follows the order: cash settles / earnings become withdrawable on COMPLETED, unpaid attempts close and paid orders get a refund request on CANCELLED (payments/settle.ts)
     await onOrderStatusChanged(tx, order.id, to);
-    return { updated: await tx.order.findUniqueOrThrow({ where: { id: order.id } }), event };
+    const updated = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
+    if (to === "COMPLETED" && updated.assignedStaffId) {
+      const staff = await tx.staffMember.findUnique({ where: { id: updated.assignedStaffId } });
+      if (staff && Number(staff.payAmount) > 0 && (staff.payType === "PERCENTAGE" || staff.payType === "PER_JOB")) {
+        const amt = staff.payType === "PERCENTAGE"
+          ? Number(((Number(updated.total) * Number(staff.payAmount)) / 100).toFixed(2))
+          : Number(Number(staff.payAmount).toFixed(2));
+        if (amt > 0) {
+          await tx.staffLedgerEntry.create({
+            data: {
+              staffId: staff.id,
+              businessId: staff.businessId,
+              orderId: updated.id,
+              orderNumber: updated.number,
+              type: "EARNING",
+              amount: amt,
+              status: "UNPAID",
+              note: staff.payType === "PERCENTAGE"
+                ? `${Number(staff.payAmount)}% commission for ${updated.number}`
+                : `Per-job pay for ${updated.number}`,
+            },
+          });
+        }
+      }
+    }
+    return { updated, event };
   });
   await notifyOrderEvent(updated, event);
   return updated;
@@ -134,8 +159,8 @@ const accountPick = { select: { id: true, name: true, email: true, phone: true }
 export const orderInclude = {
   service: { select: { id: true, title: true, duration: true, deletedAt: true, category: { select: { id: true, name: true } }, images: { orderBy: { sortOrder: "asc" as const }, take: 1, select: { url: true } } } },
   customer: accountPick,
-  provider: { select: { id: true, name: true, phone: true, businessProfile: { select: { id: true, businessName: true, logoUrl: true, phone: true, city: true } } } },
-  assignedStaff: { select: { id: true, name: true, role: true } },
+  provider: { select: { id: true, name: true, phone: true, businessProfile: { select: { id: true, businessType: true, businessName: true, logoUrl: true, phone: true, city: true } } } },
+  assignedStaff: { select: { id: true, name: true, role: true, phone: true, avatarUrl: true } },
   reschedules: { where: { status: "PENDING" as const }, orderBy: { createdAt: "desc" as const }, take: 1 },
 } satisfies Prisma.OrderInclude;
 export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
@@ -171,7 +196,15 @@ export const toOrderDto = (o: OrderRow, timezone: string) => ({
   slot: o.slot,
   durationMinutes: o.durationMinutes,
   service: { id: o.service.id, title: o.service.title, image: o.service.images[0]?.url ?? null, category: o.service.category },
-  provider: { id: o.provider.id, businessId: o.provider.businessProfile?.id ?? null, name: o.provider.businessProfile?.businessName ?? o.provider.name, logoUrl: o.provider.businessProfile?.logoUrl ?? null, phone: o.provider.businessProfile?.phone ?? o.provider.phone, city: o.provider.businessProfile?.city ?? null },
+  provider: {
+    id: o.provider.id,
+    businessId: o.provider.businessProfile?.id ?? null,
+    businessType: o.provider.businessProfile?.businessType ?? "INDIVIDUAL",
+    name: o.provider.businessProfile?.businessName ?? o.provider.name,
+    logoUrl: o.provider.businessProfile?.logoUrl ?? null,
+    phone: o.provider.businessProfile?.phone ?? o.provider.phone,
+    city: o.provider.businessProfile?.city ?? null,
+  },
   customer: { id: o.customer.id, name: o.customer.name, email: o.customer.email, phone: o.customer.phone },
   address: o.addressSnapshot,
   notes: o.notes,

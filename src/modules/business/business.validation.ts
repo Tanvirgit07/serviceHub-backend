@@ -58,16 +58,56 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettingsValue = {
 };
 
 /* ------------------------------- provider: staff ------------------------------- */
+export const STAFF_ROLE_VALUES = [
+  "MANAGER", "TECHNICIAN", "CLEANER", "SUPPORT",
+  "PLUMBER", "ELECTRICIAN", "PAINTER", "CARPENTER", "APPLIANCE_TECH", "HELPER", "SPECIALIST",
+] as const;
+export const STAFF_PAY_TYPES = ["FIXED_MONTHLY", "FIXED_DAILY", "PERCENTAGE", "PER_JOB"] as const;
+
 const staffBody = z.object({
   name: z.string().trim().min(2).max(80),
-  role: z.enum(["MANAGER", "TECHNICIAN", "CLEANER", "SUPPORT"]),
+  role: z.enum(STAFF_ROLE_VALUES),
+  skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   phone: phone.nullish(),
   email: email.nullish(),
   status: z.enum(["ACTIVE", "ON_LEAVE", "INACTIVE"]).default("ACTIVE"),
+  payType: z.enum(STAFF_PAY_TYPES).default("FIXED_MONTHLY"),
+  payAmount: z.number().min(0).max(1000000).default(0),
   avatarUrl: z.string().trim().url().max(500).refine((v) => v.startsWith("https://"), "Photo link must start with https://").nullish(),
-}).strict();
+}).strict().refine((b) => b.payType !== "PERCENTAGE" || b.payAmount <= 100, {
+  message: "Percentage pay cannot exceed 100%",
+  path: ["payAmount"],
+});
 const staffCreate = z.object({ body: staffBody });
-const staffUpdate = z.object({ params: idParam.shape.params, body: staffBody.partial().refine((b) => Object.keys(b).length > 0, "Send at least one field") });
+const staffUpdate = z.object({
+  params: idParam.shape.params,
+  body: z.object({
+    name: z.string().trim().min(2).max(80).optional(),
+    role: z.enum(STAFF_ROLE_VALUES).optional(),
+    skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    phone: phone.nullish(),
+    email: email.nullish(),
+    status: z.enum(["ACTIVE", "ON_LEAVE", "INACTIVE"]).optional(),
+    payType: z.enum(STAFF_PAY_TYPES).optional(),
+    payAmount: z.number().min(0).max(1000000).optional(),
+    avatarUrl: z.string().trim().url().max(500).refine((v) => v.startsWith("https://"), "Photo link must start with https://").nullish(),
+  }).strict().refine((b) => Object.keys(b).length > 0, "Send at least one field")
+    .refine((b) => b.payType !== "PERCENTAGE" || b.payAmount === undefined || b.payAmount <= 100, {
+      message: "Percentage pay cannot exceed 100%",
+      path: ["payAmount"],
+    }),
+});
+const staffPayout = z.object({
+  params: idParam.shape.params,
+  body: z.object({
+    mode: z.enum(["SETTLE_EARNINGS", "SALARY", "BONUS"]),
+    amount: z.number().positive().max(1000000).optional(),
+    note: z.string().trim().max(300).optional(),
+  }).strict().refine((b) => b.mode === "SETTLE_EARNINGS" || (b.amount !== undefined && b.amount > 0), {
+    message: "Amount is required for salary or bonus payouts",
+    path: ["amount"],
+  }),
+});
 
 /* ---------------------------------- admin ---------------------------------- */
 export const adminBusinessQuery = z.object({
@@ -97,5 +137,5 @@ const decisionNoteRequired = z.object({
 const notesUpdate = z.object({ params: idParam.shape.params, body: z.object({ note: html(8000) }).strict() });
 
 export const businessValidation = {
-  idParam, profileUpdate, documentUpload, settingsUpdate, staffCreate, staffUpdate, decisionNoteOptional, decisionNoteRequired, notesUpdate,
+  idParam, profileUpdate, documentUpload, settingsUpdate, staffCreate, staffUpdate, staffPayout, decisionNoteOptional, decisionNoteRequired, notesUpdate,
 };

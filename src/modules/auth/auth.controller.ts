@@ -4,7 +4,7 @@ import { authService } from "./auth.service.js";
 import { audit } from "../../utils/audit.js";
 import AppError from "../../errors/AppError.js";
 import sendResponse from "../../utils/sendResponse.js";
-import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto } from "./auth.validation.js";
+import type { SignupDto, SigninDto, RefreshTokenDto, ForgotPasswordDto, ResetPasswordDto, AcceptStaffInviteDto } from "./auth.validation.js";
 
 const signup = catchAsync(async (req: Request, res: Response) => {
     // validateRequest middleware-এর পর req.body হলো Zod-parsed SignupDto
@@ -83,6 +83,17 @@ const logout = catchAsync(
 );
 
 
+const getStaffInvite = catchAsync(async (req: Request, res: Response) => {
+    const token = String(req.params.token ?? "");
+    const data = await authService.getStaffInvite(token);
+    sendResponse(res, { statusCode: 200, message: "Invitation details fetched", data });
+});
+
+const acceptStaffInvite = catchAsync(async (req: Request, res: Response) => {
+    const data = await authService.acceptStaffInvite(req.body as AcceptStaffInviteDto);
+    sendResponse(res, { statusCode: 200, message: "Welcome aboard! Your staff account is active.", data });
+});
+
 export const authController = {
     signup,
     signin,
@@ -90,5 +101,7 @@ export const authController = {
     forgotPassword,
     resetPassword,
     refreshAccessToken,
-    logout
+    logout,
+    getStaffInvite,
+    acceptStaffInvite,
 }

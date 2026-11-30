@@ -16,7 +16,7 @@ ordersRouter.use(authMiddleware);
 ordersRouter.post("/", authorize("CUSTOMER"), validateRequest(v.createOrder), c.create);
 ordersRouter.post("/:id/cancel", authorize("CUSTOMER", "PROVIDER"), validateRequest(v.cancelOptional), c.cancel);
 ordersRouter.post("/:id/reschedule", authorize("CUSTOMER"), validateRequest(v.reschedule), c.reschedule);
-ordersRouter.post("/:id/accept", authorize("PROVIDER"), validateRequest(v.idParam), c.accept);
+ordersRouter.post("/:id/accept", authorize("PROVIDER"), validateRequest(v.acceptOrder), c.accept);
 ordersRouter.post("/:id/decline", authorize("PROVIDER"), validateRequest(v.cancelRequired), c.decline);
 ordersRouter.post("/:id/start", authorize("PROVIDER"), validateRequest(v.idParam), c.start);
 ordersRouter.post("/:id/complete", authorize("PROVIDER"), validateRequest(v.complete), c.complete);

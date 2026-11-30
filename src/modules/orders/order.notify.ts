@@ -39,6 +39,19 @@ export const notifyOrderEvent = async (order: Order, event: OrderEvent): Promise
   const p = plan(event, order, service);
   if (p.customer) await notify({ userId: order.customerId, type: "BOOKING", event: `order.${event.type}`, href: customerHref(order), ...p.customer });
   if (p.provider) await notify({ userId: order.providerId, type: "BOOKING", event: `order.${event.type}`, href: providerHref(order), ...p.provider });
+  if (order.assignedStaffId && (event.type === "confirmed" || event.type === "staff_assigned")) {
+    const staff = await prisma.staffMember.findUnique({ where: { id: order.assignedStaffId }, select: { accountId: true } });
+    if (staff?.accountId && staff.accountId !== event.actorId) {
+      await notify({
+        userId: staff.accountId,
+        type: "BOOKING",
+        event: "order.staff_assigned",
+        title: "New job assigned to you",
+        body: `${service} (${order.number}) has been assigned to you. Open your Staff Portal for details.`,
+        href: `/staff`,
+      });
+    }
+  }
   // an admin cancelling or the system expiring is also worth a line for the operations team
   if (event.type === "no_show" || (event.type === "cancelled" && event.actorRole === "CUSTOMER" && order.status === "CANCELLED" && order.paymentStatus === "PAID")) {
     await notifyMany(await adminIdsFor("Orders"), { type: "BOOKING", event: `order.${event.type}`, title: event.type === "no_show" ? "No-show reported" : "Paid order cancelled", body: `${service} (${order.number}) — check whether a refund is due.`, href: `/orders` });

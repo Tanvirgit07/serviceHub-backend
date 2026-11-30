@@ -32,6 +32,8 @@ import { adminCannedRouter, adminDisputesRouter, adminTicketsRouter, disputesRou
 import { adminPlansRouter, adminSubscriptionInvoicesRouter, adminSubscriptionsRouter, providerSubscriptionRouter, publicPlansRouter } from "../modules/subscriptions/subscription.route.js";
 
 import { adminOverviewRouter, adminReportsRouter, providerAnalyticsRouter, providerCrmRouter, providerCustomersRouter } from "../modules/analytics/analytics.route.js";
+import { staffPortalRouter } from "../modules/staff_portal/staff_portal.route.js";
+import { adminJobsRouter, providerJobsRouter, publicJobsRouter } from "../modules/jobs/jobs.route.js";
 
 const router = Router();
 
@@ -49,6 +51,7 @@ router.use("/plans", publicPlansRouter)
 router.use("/services", serviceReviewsRouter)
 router.use("/services", serviceSlotsRouter)
 router.use("/services", publicServicesRouter)
+router.use("/jobs", publicJobsRouter)
 
 // Phase 7 — the payment gateway's webhook: server-to-server (signature-verified, no login), so it also keeps working during maintenance
 router.use("/payments/webhook", paymentWebhookRouter)
@@ -75,6 +78,8 @@ router.use("/customer", customerRouter)
 // Phase 3 — must come before the legacy /provider/:id route
 router.use("/provider/business", providerBusinessRouter)
 router.use("/provider/staff", providerStaffRouter)
+router.use("/provider/jobs", providerJobsRouter)
+router.use("/staff", staffPortalRouter)
 router.use("/provider/categories", providerCategoriesRouter)
 router.use("/provider/category-requests", providerCategoryRequestsRouter)
 // Phase 5 — before the legacy /provider/:id route as well
@@ -127,6 +132,7 @@ router.use("/admin/category-requests", adminCategoryRequestsRouter)
 // Phase 4 — businesses & verification
 router.use("/admin/businesses", adminBusinessesRouter)
 router.use("/admin/verifications", adminVerificationsRouter)
+router.use("/admin/jobs", adminJobsRouter)
 
 // Phase 5 — services & moderation
 router.use("/admin/services", adminServicesRouter)

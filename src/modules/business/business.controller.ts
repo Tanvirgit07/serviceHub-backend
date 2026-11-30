@@ -39,6 +39,10 @@ const listStaff = catchAsync(async (req, res) => ok(res, "Staff fetched", await 
 const createStaff = catchAsync(async (req, res) => ok(res, "Staff member added", await svc.createStaff(req.user.id, body(req)), 201));
 const updateStaff = catchAsync(async (req, res) => ok(res, "Staff member updated", await svc.updateStaff(req.user.id, id(req), body(req))));
 const deleteStaff = catchAsync(async (req, res) => { await svc.deleteStaff(req.user.id, id(req)); ok(res, "Staff member removed"); });
+const sendStaffInvite = catchAsync(async (req, res) => ok(res, "Invitation link generated", await svc.sendStaffInvite(req.user.id, id(req))));
+const getPayrollSummary = catchAsync(async (req, res) => ok(res, "Payroll summary fetched", await svc.getPayrollSummary(req.user.id)));
+const getStaffLedger = catchAsync(async (req, res) => ok(res, "Staff ledger fetched", await svc.getStaffLedger(req.user.id, id(req))));
+const recordStaffPayout = catchAsync(async (req, res) => ok(res, "Payout recorded", await svc.recordStaffPayout(req.user.id, id(req), body(req))));
 
 /* ----------------------------------- public ---------------------------------- */
 const publicProfile = catchAsync(async (req, res) => ok(res, "Provider fetched", await svc.getPublicProfile(id(req))));
@@ -76,6 +80,6 @@ const saveNote = catchAsync(async (req, res) => {
 
 export const businessController = {
   getProfile, saveProfile, uploadLogo, uploadCover, addDocument, removeDocument, getSettings, saveSettings,
-  listStaff, createStaff, updateStaff, deleteStaff, publicProfile,
+  listStaff, createStaff, updateStaff, deleteStaff, sendStaffInvite, getPayrollSummary, getStaffLedger, recordStaffPayout, publicProfile,
   list, get, verifications, verify: decision("verify"), reject: decision("reject"), suspend: decision("suspend"), reactivate: decision("reactivate"), getNote, saveNote,
 };
