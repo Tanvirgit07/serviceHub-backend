@@ -10,9 +10,29 @@ import { notifyOrderEvent } from "./order.notify.js";
 const list = (q: OrderListQuery) => listOrders({}, q, "admin");
 
 const get = async (id: string) => {
-  const [row, { timezone }] = await Promise.all([prisma.order.findUnique({ where: { id }, include: detailInclude }), getSetting("general")]);
+  const [row, { timezone }, ledgerRows] = await Promise.all([
+    prisma.order.findUnique({ where: { id }, include: detailInclude }),
+    getSetting("general"),
+    prisma.staffLedgerEntry.findMany({
+      where: { orderId: id },
+      include: { staff: { select: { id: true, name: true, role: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
   if (!row) throw new AppError("Order not found", 404);
-  return toDetailDto(row, timezone, true);
+  return {
+    ...toDetailDto(row, timezone, true),
+    staffPayouts: ledgerRows.map((e) => ({
+      id: e.id,
+      staffId: e.staffId,
+      staffName: e.staff.name,
+      staffRole: e.staff.role,
+      amount: Number(e.amount),
+      status: e.status,
+      note: e.note,
+      paidAt: e.paidAt,
+    })),
+  };
 };
 
 /** Force-cancel: any order that has not finished yet. Returns before/after for the audit log. */

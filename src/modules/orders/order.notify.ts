@@ -39,11 +39,22 @@ export const notifyOrderEvent = async (order: Order, event: OrderEvent): Promise
   const p = plan(event, order, service);
   if (p.customer) await notify({ userId: order.customerId, type: "BOOKING", event: `order.${event.type}`, href: customerHref(order), ...p.customer });
   if (p.provider) await notify({ userId: order.providerId, type: "BOOKING", event: `order.${event.type}`, href: providerHref(order), ...p.provider });
-  if (order.assignedStaffId && (event.type === "confirmed" || event.type === "staff_assigned")) {
-    const staff = await prisma.staffMember.findUnique({ where: { id: order.assignedStaffId }, select: { accountId: true } });
-    if (staff?.accountId && staff.accountId !== event.actorId) {
+  if (event.type === "confirmed" || event.type === "staff_assigned") {
+    const assignments = await prisma.orderStaffAssignment.findMany({
+      where: { orderId: order.id },
+      select: { staff: { select: { accountId: true } } },
+    });
+    const staffAccountIds = new Set<string>(
+      assignments.map((a) => a.staff.accountId).filter((id): id is string => Boolean(id)),
+    );
+    if (order.assignedStaffId && staffAccountIds.size === 0) {
+      const lead = await prisma.staffMember.findUnique({ where: { id: order.assignedStaffId }, select: { accountId: true } });
+      if (lead?.accountId) staffAccountIds.add(lead.accountId);
+    }
+    for (const userId of staffAccountIds) {
+      if (userId === event.actorId) continue;
       await notify({
-        userId: staff.accountId,
+        userId,
         type: "BOOKING",
         event: "order.staff_assigned",
         title: "New job assigned to you",

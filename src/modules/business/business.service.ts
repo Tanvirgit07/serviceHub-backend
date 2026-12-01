@@ -330,9 +330,9 @@ const getPayrollSummary = async (accountId: string) => {
       where: { businessId: biz.id },
       _sum: { amount: true },
     }),
-    prisma.order.groupBy({
-      by: ["assignedStaffId"],
-      where: { providerId: accountId, status: "COMPLETED", assignedStaffId: { not: null } },
+    prisma.orderStaffAssignment.groupBy({
+      by: ["staffId"],
+      where: { order: { providerId: accountId, status: "COMPLETED" } },
       _count: { _all: true },
     }),
   ]);
@@ -345,7 +345,7 @@ const getPayrollSummary = async (accountId: string) => {
     else cur.paid += amt;
     byStaff.set(row.staffId, cur);
   }
-  const jobMap = new Map(completedCounts.map((c) => [c.assignedStaffId!, c._count._all]));
+  const jobMap = new Map(completedCounts.map((c) => [c.staffId, c._count._all]));
 
   return staffRows.map((s) => {
     const totals = byStaff.get(s.id) ?? { unpaid: 0, paid: 0 };

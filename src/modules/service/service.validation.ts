@@ -18,12 +18,14 @@ const highlight = z.object({
 const description = html(20000).refine((v) => stripHtml(v).length >= 10, "Description must be at least 10 characters");
 const title = z.string({ error: "Title is required" }).trim().min(3, "Title must be at least 3 characters").max(120);
 const price = z.coerce.number({ error: "Price must be a valid number" }).positive("Price must be greater than 0").max(10_000_000, "Price is too high");
+const staffCommissionPercent = z.coerce.number().min(0, "Commission must be 0 or more").max(100, "Commission cannot exceed 100%");
 const duration = z.number().int("Duration is in whole minutes").min(5, "Duration must be at least 5 minutes").max(1440, "Duration cannot exceed 24 hours");
 
 const createBody = z.object({
   title,
   description,
   price,
+  staffCommissionPercent: staffCommissionPercent.optional(),
   availability: z.boolean().optional(),
   categoryId: z.string({ error: "Choose a category" }).uuid("Invalid category"),
   /** required: every service belongs to a category AND one of its sub-categories (only admins create sub-categories) */
@@ -39,6 +41,7 @@ const updateBody = z.object({
   title: title.optional(),
   description: description.optional(),
   price: price.optional(),
+  staffCommissionPercent: staffCommissionPercent.optional(),
   availability: z.boolean().optional(),
   categoryId: uuid.optional(),
   subCategoryId: uuid.optional(),

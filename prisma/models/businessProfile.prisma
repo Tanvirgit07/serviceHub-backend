@@ -154,8 +154,9 @@ model StaffMember {
   updatedAt       DateTime           @updatedAt
   business        BusinessProfile    @relation(fields: [businessId], references: [id], onDelete: Cascade)
   account         Account?           @relation("StaffAccount", fields: [accountId], references: [id], onDelete: SetNull)
-  orders          Order[]
-  ledgerEntries   StaffLedgerEntry[]
+  orders           Order[]
+  orderAssignments OrderStaffAssignment[]
+  ledgerEntries    StaffLedgerEntry[]
 
   @@index([businessId, status])
   @@index([email])

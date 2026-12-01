@@ -22,9 +22,29 @@ const findOwn = async (providerId: string, id: string): Promise<Order> => {
 const list = (providerId: string, q: OrderListQuery) => listOrders({ providerId }, q, "provider");
 
 const get = async (providerId: string, id: string) => {
-  const [row, { timezone }] = await Promise.all([prisma.order.findFirst({ where: { id, providerId }, include: detailInclude }), getSetting("general")]);
+  const [row, { timezone }, ledgerRows] = await Promise.all([
+    prisma.order.findFirst({ where: { id, providerId }, include: detailInclude }),
+    getSetting("general"),
+    prisma.staffLedgerEntry.findMany({
+      where: { orderId: id, business: { accountId: providerId } },
+      include: { staff: { select: { id: true, name: true, role: true } } },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
   if (!row) throw new AppError("Order not found", 404);
-  return toDetailDto(row, timezone);
+  return {
+    ...toDetailDto(row, timezone),
+    staffPayouts: ledgerRows.map((e) => ({
+      id: e.id,
+      staffId: e.staffId,
+      staffName: e.staff.name,
+      staffRole: e.staff.role,
+      amount: Number(e.amount),
+      status: e.status,
+      note: e.note,
+      paidAt: e.paidAt,
+    })),
+  };
 };
 
 type Action = "accept" | "decline" | "cancel" | "start" | "complete" | "no_show";
@@ -55,7 +75,13 @@ const assertStaffAvailable = async (providerId: string, order: Order, staffId: s
   if (staff.status !== "ACTIVE") throw new AppError("This staff member is not active", 409);
   if (order.scheduledAt && order.endsAt) {
     const clash = await prisma.order.findFirst({
-      where: { assignedStaffId: staffId, id: { not: order.id }, status: { in: [...ACTIVE_STATUSES] }, scheduledAt: { lt: order.endsAt }, endsAt: { gt: order.scheduledAt } },
+      where: {
+        OR: [{ assignedStaffId: staffId }, { staffAssignments: { some: { staffId } } }],
+        id: { not: order.id },
+        status: { in: [...ACTIVE_STATUSES] },
+        scheduledAt: { lt: order.endsAt },
+        endsAt: { gt: order.scheduledAt },
+      },
       select: { number: true },
     });
     if (clash) throw new AppError(`${staff.name} is already assigned to ${clash.number} at that time`, 409);
@@ -63,17 +89,24 @@ const assertStaffAvailable = async (providerId: string, order: Order, staffId: s
   return staff;
 };
 
+const normalizeTeam = (staffId?: string | null, staffIds?: string[]) => {
+  const unique = Array.from(new Set([...(staffId ? [staffId] : []), ...(staffIds ?? [])]));
+  return { leadId: staffId ?? unique[0] ?? null, teamIds: unique };
+};
+
 /** accept | decline | cancel | start | complete | no_show — the provider of that order only. `reason` is required for decline and cancel (checked by the validation). */
-const act = async (providerId: string, id: string, action: Action, reason = "", code?: string, staffId?: string | null) => {
+const act = async (providerId: string, id: string, action: Action, reason = "", code?: string, staffId?: string | null, staffIds?: string[]) => {
   const order = await findOwn(providerId, id);
   const step = STEPS[action];
   if (!step.from.includes(order.status)) throw new AppError(`An order that is ${noun(order.status)} cannot be ${step.verb}`, 409);
   if (action === "no_show" && order.scheduledAt && order.scheduledAt.getTime() > Date.now()) throw new AppError("A no-show can only be recorded once the booking time has passed", 409);
 
+  const { leadId, teamIds } = normalizeTeam(staffId, staffIds);
+
   if (action === "accept") {
     const biz = await prisma.businessProfile.findUnique({ where: { accountId: providerId }, select: { businessType: true } });
-    if (biz?.businessType === "COMPANY" && !staffId) {
-      throw new AppError("Please assign a staff member when accepting this booking.", 400, "STAFF_REQUIRED");
+    if (biz?.businessType === "COMPANY" && !leadId) {
+      throw new AppError("Please assign at least one lead staff member when accepting this booking.", 400, "STAFF_REQUIRED");
     }
   }
 
@@ -94,9 +127,11 @@ const act = async (providerId: string, id: string, action: Action, reason = "", 
     );
   }
 
-  let assignedStaffName: string | undefined;
-  if (action === "accept" && staffId) {
-    assignedStaffName = (await assertStaffAvailable(providerId, order, staffId)).name;
+  const assignedStaffNames: string[] = [];
+  if (action === "accept" && teamIds.length > 0) {
+    for (const sid of teamIds) {
+      assignedStaffNames.push((await assertStaffAvailable(providerId, order, sid)).name);
+    }
   }
 
   if (action === "complete" && isCashCodeOrder(order)) await verifyCompletionCode(order, code);
@@ -106,25 +141,40 @@ const act = async (providerId: string, id: string, action: Action, reason = "", 
     step.to === "CANCELLED" ? { cancelledAt: now, cancelledBy: "PROVIDER", cancelReason: reason }
     : step.to === "IN_PROGRESS" ? { startedAt: now }
     : step.to === "COMPLETED" ? { completedAt: now, startedAt: order.startedAt ?? now }
-    : action === "accept" && staffId ? { assignedStaffId: staffId }
+    : action === "accept" && leadId ? { assignedStaffId: leadId }
     : undefined;
-  const note = assignedStaffName ? `Assigned to ${assignedStaffName}` : reason;
+  const note = assignedStaffNames.length > 0 ? `Assigned to ${assignedStaffNames.join(", ")}` : reason;
   await applyTransition(order, step.to, await getActor(providerId, "PROVIDER"), { type: step.type, title: step.title, note, data });
+  if (action === "accept" && teamIds.length > 0 && leadId) {
+    await prisma.$transaction([
+      prisma.orderStaffAssignment.deleteMany({ where: { orderId: order.id } }),
+      prisma.orderStaffAssignment.createMany({
+        data: teamIds.map((sid) => ({ orderId: order.id, staffId: sid, isLead: sid === leadId })),
+      }),
+    ]);
+  }
   return get(providerId, id);
 };
 
-/** Assign (or clear with `null`) a staff member of the provider's own business. */
-const assignStaff = async (providerId: string, id: string, staffId: string | null) => {
+/** Assign (or clear with `null`) one or more staff members of the provider's own business. */
+const assignStaff = async (providerId: string, id: string, staffId: string | null, staffIds?: string[]) => {
   const order = await findOwn(providerId, id);
   if (!ACTIVE_STATUSES.includes(order.status)) throw new AppError(`Staff cannot be changed on an order that is ${noun(order.status)}`, 409);
   const actor = await getActor(providerId, "PROVIDER");
+  const { leadId, teamIds } = normalizeTeam(staffId, staffIds);
 
-  let staffName = "";
-  if (staffId) staffName = (await assertStaffAvailable(providerId, order, staffId)).name;
+  const staffNames: string[] = [];
+  for (const sid of teamIds) staffNames.push((await assertStaffAvailable(providerId, order, sid)).name);
   const event = await prisma.$transaction(async (tx) => {
-    const res = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { assignedStaffId: staffId } });
+    const res = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { assignedStaffId: leadId } });
     if (res.count !== 1) throw new AppError("This order was just changed by someone else. Refresh and try again.", 409);
-    return addEvent(tx, order.id, actor, { type: "staff_assigned", title: staffId ? `Assigned to ${staffName}` : "Staff assignment removed", fromStatus: order.status, toStatus: order.status });
+    await tx.orderStaffAssignment.deleteMany({ where: { orderId: order.id } });
+    if (teamIds.length > 0 && leadId) {
+      await tx.orderStaffAssignment.createMany({
+        data: teamIds.map((sid) => ({ orderId: order.id, staffId: sid, isLead: sid === leadId })),
+      });
+    }
+    return addEvent(tx, order.id, actor, { type: "staff_assigned", title: staffNames.length > 0 ? `Assigned to ${staffNames.join(", ")}` : "Staff assignment removed", fromStatus: order.status, toStatus: order.status });
   });
   await notifyOrderEvent(order, event);
   return get(providerId, id);

@@ -37,13 +37,16 @@ const getMe = async (accountId: string) => {
 
 const listMyOrders = async (accountId: string, q: OrderListQuery) => {
   const staff = await requireStaffProfile(accountId);
-  return listOrders({ assignedStaffId: staff.id }, q, "provider");
+  return listOrders({ OR: [{ assignedStaffId: staff.id }, { staffAssignments: { some: { staffId: staff.id } } }] }, q, "provider");
 };
 
 const getMyOrder = async (accountId: string, orderId: string) => {
   const staff = await requireStaffProfile(accountId);
   const [row, { timezone }] = await Promise.all([
-    prisma.order.findFirst({ where: { id: orderId, assignedStaffId: staff.id }, include: detailInclude }),
+    prisma.order.findFirst({
+      where: { id: orderId, OR: [{ assignedStaffId: staff.id }, { staffAssignments: { some: { staffId: staff.id } } }] },
+      include: detailInclude,
+    }),
     getSetting("general"),
   ]);
   if (!row) throw new AppError("Order not found", 404);
@@ -54,8 +57,13 @@ const actOnOrder = async (accountId: string, orderId: string, action: "start" | 
   const staff = await requireStaffProfile(accountId);
   if (staff.status !== "ACTIVE") throw new AppError("Your staff status is not active. Contact your manager.", 403);
 
-  const order = await prisma.order.findFirst({ where: { id: orderId, assignedStaffId: staff.id } });
+  const order = await prisma.order.findFirst({
+    where: { id: orderId, OR: [{ assignedStaffId: staff.id }, { staffAssignments: { some: { staffId: staff.id } } }] },
+  });
   if (!order) throw new AppError("Order not found", 404);
+  if (order.assignedStaffId && order.assignedStaffId !== staff.id) {
+    throw new AppError("Only the Lead Staff assigned to this job can start or complete it.", 403);
+  }
 
   if (action === "start" && order.status !== "CONFIRMED") {
     throw new AppError("Only confirmed jobs can be started.", 409);
@@ -99,7 +107,12 @@ const getEarnings = async (accountId: string) => {
       orderBy: { createdAt: "desc" },
       take: 100,
     }),
-    prisma.order.count({ where: { assignedStaffId: staff.id, status: "COMPLETED" } }),
+    prisma.order.count({
+      where: {
+        status: "COMPLETED",
+        OR: [{ assignedStaffId: staff.id }, { staffAssignments: { some: { staffId: staff.id } } }],
+      },
+    }),
   ]);
 
   let unpaidTotal = 0;

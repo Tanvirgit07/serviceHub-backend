@@ -122,26 +122,37 @@ export const applyTransition = async (order: Pick<Order, "id" | "status">, to: O
     // money follows the order: cash settles / earnings become withdrawable on COMPLETED, unpaid attempts close and paid orders get a refund request on CANCELLED (payments/settle.ts)
     await onOrderStatusChanged(tx, order.id, to);
     const updated = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
-    if (to === "COMPLETED" && updated.assignedStaffId) {
-      const staff = await tx.staffMember.findUnique({ where: { id: updated.assignedStaffId } });
-      if (staff && Number(staff.payAmount) > 0 && (staff.payType === "PERCENTAGE" || staff.payType === "PER_JOB")) {
-        const amt = staff.payType === "PERCENTAGE"
-          ? Number(((Number(updated.total) * Number(staff.payAmount)) / 100).toFixed(2))
-          : Number(Number(staff.payAmount).toFixed(2));
-        if (amt > 0) {
-          await tx.staffLedgerEntry.create({
-            data: {
-              staffId: staff.id,
-              businessId: staff.businessId,
+    if (to === "COMPLETED") {
+      const [svc, assignments] = await Promise.all([
+        tx.service.findUnique({ where: { id: updated.serviceId }, select: { staffCommissionPercent: true } }),
+        tx.orderStaffAssignment.findMany({
+          where: { orderId: updated.id },
+          include: { staff: { select: { id: true, businessId: true } } },
+        }),
+      ]);
+      const team = assignments.length > 0
+        ? assignments.map((a) => a.staff)
+        : updated.assignedStaffId
+          ? await tx.staffMember.findMany({ where: { id: updated.assignedStaffId }, select: { id: true, businessId: true } })
+          : [];
+      const poolPct = Number(svc?.staffCommissionPercent ?? 40);
+      if (team.length > 0 && poolPct > 0) {
+        const poolTotal = Number(((Number(updated.total) * poolPct) / 100).toFixed(2));
+        const perStaff = Number((poolTotal / team.length).toFixed(2));
+        if (perStaff > 0) {
+          await tx.staffLedgerEntry.createMany({
+            data: team.map((member) => ({
+              staffId: member.id,
+              businessId: member.businessId,
               orderId: updated.id,
               orderNumber: updated.number,
               type: "EARNING",
-              amount: amt,
+              amount: perStaff,
               status: "UNPAID",
-              note: staff.payType === "PERCENTAGE"
-                ? `${Number(staff.payAmount)}% commission for ${updated.number}`
-                : `Per-job pay for ${updated.number}`,
-            },
+              note: team.length > 1
+                ? `${poolPct}% pool split equally (${team.length} staff) for ${updated.number}`
+                : `${poolPct}% staff share for ${updated.number}`,
+            })),
           });
         }
       }
@@ -157,10 +168,11 @@ export const notifyAll = async (order: Order, events: OrderEvent[]) => { for (co
 /* ------------------------------------- includes & DTOs ------------------------------------- */
 const accountPick = { select: { id: true, name: true, email: true, phone: true } } as const;
 export const orderInclude = {
-  service: { select: { id: true, title: true, duration: true, deletedAt: true, category: { select: { id: true, name: true } }, images: { orderBy: { sortOrder: "asc" as const }, take: 1, select: { url: true } } } },
+  service: { select: { id: true, title: true, duration: true, staffCommissionPercent: true, deletedAt: true, category: { select: { id: true, name: true } }, images: { orderBy: { sortOrder: "asc" as const }, take: 1, select: { url: true } } } },
   customer: accountPick,
   provider: { select: { id: true, name: true, phone: true, businessProfile: { select: { id: true, businessType: true, businessName: true, logoUrl: true, phone: true, city: true } } } },
   assignedStaff: { select: { id: true, name: true, role: true, phone: true, avatarUrl: true } },
+  staffAssignments: { include: { staff: { select: { id: true, name: true, role: true, phone: true, avatarUrl: true } } }, orderBy: { isLead: "desc" as const } },
   reschedules: { where: { status: "PENDING" as const }, orderBy: { createdAt: "desc" as const }, take: 1 },
 } satisfies Prisma.OrderInclude;
 export type OrderRow = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
@@ -195,7 +207,7 @@ export const toOrderDto = (o: OrderRow, timezone: string) => ({
   date: o.scheduledAt ? localParts(o.scheduledAt, timezone).date : null,
   slot: o.slot,
   durationMinutes: o.durationMinutes,
-  service: { id: o.service.id, title: o.service.title, image: o.service.images[0]?.url ?? null, category: o.service.category },
+  service: { id: o.service.id, title: o.service.title, staffCommissionPercent: Number(o.service.staffCommissionPercent), image: o.service.images[0]?.url ?? null, category: o.service.category },
   provider: {
     id: o.provider.id,
     businessId: o.provider.businessProfile?.id ?? null,
@@ -214,6 +226,11 @@ export const toOrderDto = (o: OrderRow, timezone: string) => ({
   travelFee: Number(o.travelFee),
   total: Number(o.total),
   assignedStaff: o.assignedStaff,
+  assignedTeam: o.staffAssignments.length > 0
+    ? o.staffAssignments.map((a) => ({ ...a.staff, isLead: a.isLead }))
+    : o.assignedStaff
+      ? [{ ...o.assignedStaff, isLead: true }]
+      : [],
   startedAt: o.startedAt,
   completedAt: o.completedAt,
   cancelledAt: o.cancelledAt,

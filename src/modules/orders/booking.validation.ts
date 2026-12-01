@@ -35,8 +35,20 @@ const cancelRequired = z.object({ params: idParam.shape.params, body: z.object({
 const reschedule = z.object({ params: idParam.shape.params, body: z.object({ scheduledAt: instant, note: text(500).default("") }).strict() });
 
 /* ---------------------------------- provider actions ---------------------------------- */
-const acceptOrder = z.object({ params: idParam.shape.params, body: z.object({ staffId: uuid.nullish() }).strict().default({}) });
-const assignStaff = z.object({ params: idParam.shape.params, body: z.object({ staffId: uuid.nullable() }).strict() });
+const acceptOrder = z.object({
+  params: idParam.shape.params,
+  body: z.object({
+    staffId: uuid.nullish(),
+    staffIds: z.array(uuid).max(10).optional(),
+  }).strict().default({}),
+});
+const assignStaff = z.object({
+  params: idParam.shape.params,
+  body: z.object({
+    staffId: uuid.nullable().optional(),
+    staffIds: z.array(uuid).max(10).optional(),
+  }).strict(),
+});
 const rescheduleDecision = z.object({ params: idParam.shape.params, body: z.object({ note: text(500).default("") }).strict().default({ note: "" }) });
 
 const day = z.object({ open: z.boolean(), from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM"), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM") })

@@ -24,8 +24,9 @@ model Service {
   title         String
   /// sanitized HTML (rich-text editor)
   description   String
-  price         Decimal
-  availability  Boolean            @default(true)
+  price                Decimal
+  staffCommissionPercent Decimal            @default(40) @db.Decimal(5, 2)
+  availability         Boolean            @default(true)
   providerId    String
   /// required for services created through the API; stays nullable for rows that pre-date categories
   categoryId    String?

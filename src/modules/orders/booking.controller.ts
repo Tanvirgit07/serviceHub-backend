@@ -37,8 +37,14 @@ const providerGet = catchAsync(async (req, res) => ok(res, "Order retrieved succ
 const MESSAGES: Record<ProviderAction, string> = {
   accept: "Order accepted", decline: "Order declined", cancel: "Order cancelled", start: "Order started", complete: "Order completed", no_show: "Order marked as a no-show",
 };
-const action = (a: ProviderAction) => catchAsync(async (req, res) => { const b = body<{ reason?: string; code?: string; staffId?: string | null }>(req); ok(res, MESSAGES[a], await provider.act(req.user.id, id(req), a, b.reason, b.code, b.staffId)); });
-const assignStaff = catchAsync(async (req, res) => ok(res, "Staff assignment updated", await provider.assignStaff(req.user.id, id(req), body<{ staffId: string | null }>(req).staffId)));
+const action = (a: ProviderAction) => catchAsync(async (req, res) => {
+  const b = body<{ reason?: string; code?: string; staffId?: string | null; staffIds?: string[] }>(req);
+  ok(res, MESSAGES[a], await provider.act(req.user.id, id(req), a, b.reason, b.code, b.staffId, b.staffIds));
+});
+const assignStaff = catchAsync(async (req, res) => {
+  const b = body<{ staffId?: string | null; staffIds?: string[] }>(req);
+  ok(res, "Staff assignment updated", await provider.assignStaff(req.user.id, id(req), b.staffId ?? null, b.staffIds));
+});
 const decide = (approve: boolean) => catchAsync(async (req, res) =>
   ok(res, approve ? "Reschedule approved" : "Reschedule declined", await provider.decideReschedule(req.user.id, id(req), approve, body<{ note: string }>(req).note)));
 

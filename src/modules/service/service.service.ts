@@ -38,7 +38,9 @@ const createService = async (providerId: string, data: CreateServiceDto) => {
   const status = verified && !data.draft ? "PENDING_APPROVAL" : "DRAFT";
   const created = await prisma.service.create({
     data: {
-      providerId, title: data.title, description: data.description, price: data.price, availability: data.availability,
+      providerId, title: data.title, description: data.description, price: data.price,
+      ...(data.staffCommissionPercent !== undefined ? { staffCommissionPercent: data.staffCommissionPercent } : {}),
+      availability: data.availability,
       categoryId: data.categoryId, subCategoryId: data.subCategoryId, duration: data.duration ?? null,
       status, submittedAt: status === "PENDING_APPROVAL" ? new Date() : null,
       highlights: data.highlights?.length ? { create: highlightRows(data.highlights) } : undefined,
@@ -75,7 +77,9 @@ const updateService = async (providerId: string, id: string, data: UpdateService
     await tx.service.update({
       where: { id },
       data: {
-        title: data.title, description: data.description, price: data.price, availability: data.availability, duration: data.duration,
+        title: data.title, description: data.description, price: data.price,
+        ...(data.staffCommissionPercent !== undefined ? { staffCommissionPercent: data.staffCommissionPercent } : {}),
+        availability: data.availability, duration: data.duration,
         categoryId: data.categoryId,
         // switching the category drops the old sub-category unless a new one is sent
         subCategoryId: data.subCategoryId,
