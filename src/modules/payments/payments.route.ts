@@ -53,6 +53,9 @@ providerTransactionsRouter.use(authMiddleware, authorize("PROVIDER"));
 providerTransactionsRouter.get("/", c.transactions);
 export const providerPayoutMethodsRouter = Router();
 providerPayoutMethodsRouter.use(authMiddleware, authorize("PROVIDER"));
+providerPayoutMethodsRouter.get("/stripe/status", c.stripeConnectStatus);
+providerPayoutMethodsRouter.post("/stripe/connect", c.stripeConnectLink);
+providerPayoutMethodsRouter.post("/stripe/dashboard", c.stripeDashboardLink);
 providerPayoutMethodsRouter.get("/", c.listMethods);
 providerPayoutMethodsRouter.post("/", validateRequest(v.createMethod), c.createMethod);
 providerPayoutMethodsRouter.patch("/:id", validateRequest(v.updateMethod), c.updateMethod);
@@ -87,10 +90,12 @@ adminCommissionsRouter.delete("/:id", requirePermission("Payments", "delete"), v
 export const adminPayoutsRouter = Router();
 adminPayoutsRouter.use(authMiddleware);
 adminPayoutsRouter.get("/", requirePermission("Payments", "view"), c.adminPayouts);
+adminPayoutsRouter.post("/auto-pay-batch", requirePermission("Payments", "approve"), c.autoPayBatch);
 adminPayoutsRouter.get("/:id", requirePermission("Payments", "view"), validateRequest(v.idParam), c.adminPayout);
 adminPayoutsRouter.post("/:id/approve", requirePermission("Payments", "approve"), validateRequest(v.payoutDecision), c.approvePayout);
 adminPayoutsRouter.post("/:id/reject", requirePermission("Payments", "approve"), validateRequest(v.rejectPayout), c.rejectPayout);
 adminPayoutsRouter.post("/:id/mark-paid", requirePermission("Payments", "approve"), validateRequest(v.markPaid), c.markPayoutPaid);
+adminPayoutsRouter.post("/:id/auto-pay", requirePermission("Payments", "approve"), validateRequest(v.idParam), c.autoPayPayout);
 
 export const adminLedgerRouter = Router();
 adminLedgerRouter.use(authMiddleware);

@@ -11,7 +11,10 @@ import { getSetting } from "../platform/platform.service.js";
 import { credit, debit, lockProviderBalance, postTransaction, providerBalances } from "./ledger.js";
 import { fromCents, num, toCents } from "./money.js";
 import { PAYOUT_RESERVING, PAYOUT_TRANSITIONS } from "./payment.rules.js";
-import { toMethodDto } from "./payoutMethod.service.js";
+import { toMethodDto, type MethodDetails } from "./payoutMethod.service.js";
+import { decryptDetails } from "./payout.crypto.js";
+import { getPayoutGateway, isBkashDisbursementConfigured } from "./payoutGateway/payoutGateway.js";
+import { stripeConnectService } from "./stripeConnect.service.js";
 
 export const PAYOUT_STATUSES = ["REQUESTED", "APPROVED", "REJECTED", "PROCESSING", "PAID"] as const;
 export const PAYOUT_SORTS = ["newest", "oldest", "amount_desc", "amount_asc"] as const;
@@ -38,7 +41,7 @@ export const payoutPeriod = (schedule: Schedule, now: Date, timezone: string): {
 };
 
 /* --------------------------------------------------- DTOs --------------------------------------------------- */
-const include = { provider: { select: { id: true, name: true, email: true, businessProfile: { select: { businessName: true } } } } } satisfies Prisma.PayoutInclude;
+const include = { provider: { select: { id: true, name: true, email: true, businessProfile: { select: { businessName: true, stripeOnboarded: true } } } } } satisfies Prisma.PayoutInclude;
 type Row = Prisma.PayoutGetPayload<{ include: typeof include }>;
 
 const toDto = (p: Row) => ({
@@ -48,7 +51,12 @@ const toDto = (p: Row) => ({
 });
 const toAdminDto = (p: Row, names: Map<string, string>) => ({
   ...toDto(p),
-  provider: { id: p.provider.id, name: p.provider.businessProfile?.businessName ?? p.provider.name, email: p.provider.email },
+  provider: {
+    id: p.provider.id,
+    name: p.provider.businessProfile?.businessName ?? p.provider.name,
+    email: p.provider.email,
+    stripeConnected: Boolean(p.provider.businessProfile?.stripeOnboarded),
+  },
   decidedBy: p.decidedById ? { id: p.decidedById, name: names.get(p.decidedById) ?? null } : null,
 });
 
@@ -111,9 +119,6 @@ const request = async (providerId: string, input: { amount: number; methodId: st
 
   const row = await prisma.$transaction(async (tx) => {
     await lockProviderBalance(tx, providerId);
-    const period = payoutPeriod(commission.payoutSchedule, new Date(), timezone);
-    const inPeriod = await tx.payout.findFirst({ where: { providerId, status: { not: "REJECTED" }, requestedAt: { gte: period.start, lt: period.end } }, select: { number: true } });
-    if (inPeriod) throw new AppError(`Payouts are ${commission.payoutSchedule}: you already requested ${inPeriod.number} in this period. You can request again from ${period.end.toISOString()}.`, 409);
     const { available } = await availableToWithdraw(tx, providerId);
     if (amountC > available) throw new AppError(`Your available balance is ${(available / 100).toFixed(2)} ${currency}`, 409);
     return tx.payout.create({
@@ -178,4 +183,104 @@ const markPaid = async (adminId: string, id: string, reference: string) => {
   return { number: before.number, before: { status: before.status }, after: { status: "PAID" as const, reference }, payout: await adminGet(id) };
 };
 
-export const payoutService = { listMine, request, adminList, adminGet, approve: (a: string, id: string, note: string) => decide(a, id, "approve", note), reject: (a: string, id: string, note: string) => decide(a, id, "reject", note), markPaid };
+/**
+ * Smart 1-click Auto-Payout: checks balance, decrypts the provider's saved PayoutMethod, dispatches via the
+ * configured PayoutGateway (bKash B2C / Sandbox Auto), and atomically records PAID + ledger entries.
+ */
+const autoPay = async (adminId: string, id: string) => {
+  const before = await getRow(id);
+  if (!PAYOUT_TRANSITIONS[before.status].includes("PAID")) {
+    throw new AppError(`A payout that is ${before.status.toLowerCase()} cannot be auto-paid`, 409);
+  }
+
+  const amountC = toCents(before.amount);
+  const { payable: prePayable } = await providerBalances(prisma, before.providerId);
+  if (prePayable < amountC) {
+    throw new AppError("The provider's withdrawable balance is lower than this payout. Reject it and ask for a new request.", 409);
+  }
+
+  const method = await prisma.payoutMethod.findUnique({ where: { id: before.methodId } });
+  if (!method) throw new AppError("The saved payout method no longer exists. Use manual payout or reject.", 409);
+
+  const details = decryptDetails<MethodDetails>(method.details, before.providerId);
+  const useBkashLive = before.methodType === "BKASH" && isBkashDisbursementConfigured();
+  const stripeTransfer = !useBkashLive
+    ? await stripeConnectService.transferToProvider({
+        providerId: before.providerId,
+        amount: num(before.amount),
+        currency: before.currency,
+        payoutNumber: before.number,
+      })
+    : null;
+
+  const gateway = getPayoutGateway(before.methodType);
+  const disbursement = stripeTransfer ?? (await gateway.disburse({
+    payoutId: before.id,
+    payoutNumber: before.number,
+    amount: num(before.amount),
+    currency: before.currency,
+    methodType: before.methodType,
+    details,
+  }));
+
+  await prisma.$transaction(async (tx) => {
+    await lockProviderBalance(tx, before.providerId);
+    const { payable } = await providerBalances(tx, before.providerId);
+    if (payable < amountC) {
+      throw new AppError("The provider's withdrawable balance changed before settlement.", 409);
+    }
+    await claim(tx, before, "PAID", {
+      processedAt: new Date(),
+      reference: disbursement.reference,
+      decisionNote: before.decisionNote || `Auto-paid via ${disbursement.gateway}`,
+      ...(before.decidedById ? {} : { decidedById: adminId, decidedAt: new Date() }),
+    });
+    const transactionId = await postTransaction(tx, {
+      kind: "PAYOUT",
+      currency: before.currency,
+      payoutId: id,
+      lines: [
+        debit("PROVIDER_PAYABLE", amountC, { providerId: before.providerId, description: `Auto-payout ${before.number}` }),
+        credit("PAYOUTS", amountC, { description: `Auto-payout ${before.number} to ${before.methodLabel} (${disbursement.gateway})` }),
+      ],
+    });
+    await tx.payout.update({ where: { id }, data: { ledgerTransactionId: transactionId } });
+  });
+
+  await notifyPayoutDecided(id, "PAID");
+  return {
+    number: before.number,
+    before: { status: before.status },
+    after: { status: "PAID" as const, reference: disbursement.reference, gateway: disbursement.gateway },
+    payout: await adminGet(id),
+  };
+};
+
+/** Processes all open (REQUESTED / APPROVED) payouts in one batch via the PayoutGateway. */
+const autoPayBatch = async (adminId: string) => {
+  const open = await prisma.payout.findMany({
+    where: { status: { in: ["REQUESTED", "APPROVED"] } },
+    orderBy: { requestedAt: "asc" },
+    take: 50,
+    select: { id: true, number: true },
+  });
+
+  let paidCount = 0;
+  let failedCount = 0;
+  const results: { id: string; number: string; ok: boolean; reference?: string; error?: string }[] = [];
+
+  for (const row of open) {
+    try {
+      const r = await autoPay(adminId, row.id);
+      paidCount++;
+      results.push({ id: row.id, number: row.number, ok: true, reference: r.after.reference });
+    } catch (e) {
+      failedCount++;
+      results.push({ id: row.id, number: row.number, ok: false, error: e instanceof Error ? e.message : "Failed" });
+    }
+  }
+
+  return { total: open.length, paidCount, failedCount, results };
+};
+
+export const payoutService = { listMine, request, adminList, adminGet, approve: (a: string, id: string, note: string) => decide(a, id, "approve", note), reject: (a: string, id: string, note: string) => decide(a, id, "reject", note), markPaid, autoPay, autoPayBatch };

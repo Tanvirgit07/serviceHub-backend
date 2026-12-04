@@ -22,7 +22,7 @@ export const REFUND_TRANSITIONS: Record<RefundStatus, readonly RefundStatus[]> =
 };
 
 export const PAYOUT_TRANSITIONS: Record<PayoutStatus, readonly PayoutStatus[]> = {
-  REQUESTED: ["APPROVED", "REJECTED"],
+  REQUESTED: ["APPROVED", "PROCESSING", "PAID", "REJECTED"],
   APPROVED: ["PROCESSING", "PAID", "REJECTED"],
   PROCESSING: ["PAID", "REJECTED"],
   REJECTED: [],

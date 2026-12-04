@@ -20,6 +20,8 @@ model BusinessProfile {
   address            String
   nidNumber          String?
   tradeLicenseNumber String?
+  stripeAccountId    String?             @unique
+  stripeOnboarded    Boolean             @default(false)
   accountId          String              @unique
   categoryId         String?
   city               String?

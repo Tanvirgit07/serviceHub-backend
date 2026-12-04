@@ -9,6 +9,7 @@ import { earningsService } from "./earnings.service.js";
 import { paymentAdminService } from "./payment.admin.service.js";
 import { paymentService } from "./payment.service.js";
 import { payoutMethodService } from "./payoutMethod.service.js";
+import { stripeConnectService } from "./stripeConnect.service.js";
 import { payoutService } from "./payout.service.js";
 import { refundService } from "./refund.service.js";
 import {
@@ -117,21 +118,35 @@ const deleteRule = catchAsync(async (req, res) => {
 
 const adminPayouts = catchAsync(async (req, res) => page(res, "Payouts retrieved successfully", await payoutService.adminList(parseQuery(adminPayoutQuery, req.query))));
 const adminPayout = catchAsync(async (req, res) => ok(res, "Payout retrieved successfully", await payoutService.adminGet(id(req))));
-const payoutAction = (action: "approve" | "reject" | "mark_paid", message: string, summary: string) => catchAsync(async (req, res) => {
+const payoutAction = (action: "approve" | "reject" | "mark_paid" | "auto_pay", message: string, summary: string) => catchAsync(async (req, res) => {
   const b = body<{ note?: string; reference?: string }>(req);
   const r = action === "approve" ? await payoutService.approve(req.user.id, id(req), b.note ?? "")
     : action === "reject" ? await payoutService.reject(req.user.id, id(req), b.note ?? "")
+    : action === "auto_pay" ? await payoutService.autoPay(req.user.id, id(req))
     : await payoutService.markPaid(req.user.id, id(req), b.reference ?? "");
   await auditFromRequest(req, { action: `payout.${action}`, summary, entityType: "Payout", entityId: id(req), entityLabel: r.number, before: r.before, after: r.after });
   ok(res, message, r.payout);
 });
 
+const autoPayBatch = catchAsync(async (req, res) => {
+  const r = await payoutService.autoPayBatch(req.user.id);
+  await auditFromRequest(req, { action: "payout.auto_pay_batch", summary: `Auto-paid ${r.paidCount} of ${r.total} open payouts`, entityType: "Payout", entityId: "batch", entityLabel: `Batch (${r.paidCount}/${r.total})` });
+  ok(res, `Auto-paid ${r.paidCount} of ${r.total} open payouts`, r);
+});
+
+const stripeConnectStatus = catchAsync(async (req, res) => ok(res, "Stripe Connect status fetched", await stripeConnectService.getStatus(req.user.id)));
+const stripeConnectLink = catchAsync(async (req, res) => ok(res, "Stripe onboarding link created", await stripeConnectService.createOnboardingLink(req.user.id)));
+const stripeDashboardLink = catchAsync(async (req, res) => ok(res, "Stripe Express dashboard link created", await stripeConnectService.createDashboardLink(req.user.id)));
+
 export const paymentsController = {
   checkout, sandboxComplete, sslcommerzReturn, sslcommerzIpn, listMine, getMine, listMyRefunds, refundRequest, receipt, webhook,
   earnings, transactions, listMethods, createMethod, updateMethod, deleteMethod, listMyPayouts, requestPayout,
+  stripeConnectStatus, stripeConnectLink, stripeDashboardLink,
   adminPayments, adminPaymentsCsv, adminPayment, adminLedger, adminIntegrity, adminRefunds, adminRefund, approveRefund, rejectRefund,
   listRules, commissionReport, createRule, updateRule, deleteRule, adminPayouts, adminPayout,
   approvePayout: payoutAction("approve", "Payout approved", "Approved a payout"),
   rejectPayout: payoutAction("reject", "Payout rejected", "Rejected a payout"),
   markPayoutPaid: payoutAction("mark_paid", "Payout marked as paid", "Marked a payout as paid"),
+  autoPayPayout: payoutAction("auto_pay", "Payout auto-paid and settled", "Auto-paid a payout via gateway"),
+  autoPayBatch,
 };
