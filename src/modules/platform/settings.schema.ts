@@ -11,7 +11,7 @@ export const SETTING_SCHEMAS = {
   general: z.object({
     name: z.string().trim().min(1).max(80),
     supportEmail: z.string().trim().toLowerCase().email().max(120),
-    currency: z.enum(["USD", "BDT", "EUR", "GBP"]),
+    currency: z.enum(["USD", "BDT", "INR", "EUR", "GBP", "AED"]),
     timezone: z.enum(["Asia/Dhaka", "UTC", "Asia/Kolkata", "Europe/London"]),
     language: z.enum(["English", "Bangla"]),
   }).strict(),
@@ -93,7 +93,7 @@ export const SETTING_DEFAULTS: Settings = {
   commission: { defaultRate: 10, platformFee: 5, minPayout: 50, payoutSchedule: "weekly", taxRate: 0 },
   booking: { cancellationHours: 24, autoCompleteDays: 3, maxAdvanceDays: 30, requireProviderAccept: true, allowReschedule: true },
   payments: { card: true, bkash: true, nagad: true, cash: true },
-  cash: { maxOrderAmount: 500, maxProviderDue: 300, maxNoShows: 3, noShowWindowDays: 90 },
+  cash: { maxOrderAmount: 2000, maxProviderDue: 500, maxNoShows: 3, noShowWindowDays: 90 },
   notifications: { orderEmail: true, orderSms: false, payoutEmail: true, disputeEmail: true, marketing: false, weeklyReport: true },
   security: { require2fa: true, sessionMinutes: 120, minPasswordLength: 10, requireSymbols: true, lockoutAttempts: 5 },
   reviews: { editWindowDays: 7, flaggedKeywords: ["scam", "fraud", "fake", "spam", "stolen", "cheat", "idiot", "stupid"], autoFlag: true },

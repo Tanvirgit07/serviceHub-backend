@@ -8,16 +8,20 @@ const n = (v: unknown) => Number(v ?? 0);
 const WEEKDAYS = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]; // the week as the dashboard shows it: Saturday first
 const DOW_TO_INDEX = (dow: number) => (dow + 1) % 7; // Postgres DOW: 0 = Sunday
 
+/** Net factor (0..1) after refunds on an order. */
+const netFactorSql = (alias = "o") => Prisma.sql`CASE WHEN ${Prisma.raw(alias)}."paymentStatus" = 'REFUNDED' THEN 0 WHEN ${Prisma.raw(alias)}."total" > 0 THEN GREATEST(0, 1 - COALESCE((SELECT SUM(p."refundedAmount") FROM "Payment" p WHERE p."orderId" = ${Prisma.raw(alias)}."id"), 0) / ${Prisma.raw(alias)}."total") ELSE 1 END`;
+
 /** Counts the funnel for one window [from, to). */
 const windowStats = async (providerId: string, from: Date, to: Date) => {
+  const nf = netFactorSql("o");
   const [views, inquiries, orders, completed, repeat] = await Promise.all([
     prisma.serviceView.count({ where: { providerId, createdAt: { gte: from, lt: to } } }),
     prisma.conversation.count({ where: { providerId, createdAt: { gte: from, lt: to } } }),
     prisma.$queryRaw<{ bookings: bigint; completed: bigint; aov: Prisma.Decimal | null }[]>`
-      SELECT COUNT(*) AS bookings, COUNT(*) FILTER (WHERE "status" = 'COMPLETED') AS completed, AVG("amount") FILTER (WHERE "status" <> 'CANCELLED') AS aov
+      SELECT COUNT(*) AS bookings, COUNT(*) FILTER (WHERE "status" = 'COMPLETED') AS completed, AVG("amount") FILTER (WHERE "status" <> 'CANCELLED' AND "paymentStatus" <> 'REFUNDED') AS aov
       FROM "Order" WHERE "providerId" = ${providerId} AND "createdAt" >= ${from} AND "createdAt" < ${to}`,
     prisma.$queryRaw<{ revenue: Prisma.Decimal | null }[]>`
-      SELECT SUM("amount") AS revenue FROM "Order" WHERE "providerId" = ${providerId} AND "status" = 'COMPLETED' AND "completedAt" >= ${from} AND "completedAt" < ${to}`,
+      SELECT SUM(o."amount" * (${nf})) AS revenue FROM "Order" o WHERE o."providerId" = ${providerId} AND o."status" = 'COMPLETED' AND o."completedAt" >= ${from} AND o."completedAt" < ${to}`,
     // customers who ordered in the window, and how many of them have ordered (not cancelled) at least twice, ever
     prisma.$queryRaw<{ customers: bigint; repeaters: bigint }[]>`
       WITH w AS (SELECT DISTINCT "customerId" FROM "Order" WHERE "providerId" = ${providerId} AND "status" <> 'CANCELLED' AND "createdAt" >= ${from} AND "createdAt" < ${to}),
@@ -48,7 +52,7 @@ const get = (providerId: string, range: Range) => cached(`analytics:${providerId
     prisma.$queryRaw<{ id: string; v: bigint }[]>`SELECT "serviceId" AS id, COUNT(*) AS v FROM "ServiceView" WHERE "providerId" = ${providerId} AND "createdAt" >= ${p.from} AND "createdAt" < ${p.to} GROUP BY 1`,
     prisma.$queryRaw<{ id: string; title: string; bookings: bigint; revenue: Prisma.Decimal | null }[]>`
       SELECT s."id", s."title", COUNT(o."id") FILTER (WHERE o."createdAt" >= ${p.from} AND o."createdAt" < ${p.to}) AS bookings,
-             SUM(o."amount") FILTER (WHERE o."status" = 'COMPLETED' AND o."completedAt" >= ${p.from} AND o."completedAt" < ${p.to}) AS revenue
+             SUM(o."amount" * (${netFactorSql("o")})) FILTER (WHERE o."status" = 'COMPLETED' AND o."completedAt" >= ${p.from} AND o."completedAt" < ${p.to}) AS revenue
       FROM "Service" s LEFT JOIN "Order" o ON o."serviceId" = s."id" WHERE s."providerId" = ${providerId} AND s."deletedAt" IS NULL GROUP BY s."id", s."title"`,
     prisma.$queryRaw<{ area: string | null; v: bigint }[]>`
       SELECT COALESCE(NULLIF(TRIM("addressSnapshot"->>'area'), ''), NULLIF(TRIM("addressSnapshot"->>'city'), '')) AS area, COUNT(*) AS v FROM "Order"

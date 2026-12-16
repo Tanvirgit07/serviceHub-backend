@@ -102,6 +102,21 @@ export const availableToWithdraw = async (db: Tx | typeof prisma, providerId: st
   return { payable, pending, reserved, available: Math.max(0, payable - reserved) };
 };
 
+const OPEN_DISPUTE_STATUSES = ["OPEN", "UNDER_REVIEW", "ESCALATED"] as const;
+const assertNoOpenDispute = async (db: Tx | typeof prisma, providerId: string) => {
+  const open = await db.dispute.findFirst({
+    where: { providerId, status: { in: [...OPEN_DISPUTE_STATUSES] } },
+    select: { number: true },
+  });
+  if (open) {
+    throw new AppError(
+      `Payouts are paused while customer dispute ${open.number} is open. Resolve the dispute with support first.`,
+      409,
+      "OPEN_DISPUTE_HOLD",
+    );
+  }
+};
+
 const listMine = (providerId: string, q: PayoutListQuery) => page({ providerId }, q, false);
 
 /**
@@ -119,6 +134,7 @@ const request = async (providerId: string, input: { amount: number; methodId: st
 
   const row = await prisma.$transaction(async (tx) => {
     await lockProviderBalance(tx, providerId);
+    await assertNoOpenDispute(tx, providerId);
     const { available } = await availableToWithdraw(tx, providerId);
     if (amountC > available) throw new AppError(`Your available balance is ${(available / 100).toFixed(2)} ${currency}`, 409);
     return tx.payout.create({
@@ -167,6 +183,7 @@ const decide = async (adminId: string, id: string, decision: Exclude<Decision, "
 /** The money has left: post Dr PROVIDER_PAYABLE / Cr PAYOUTS. The balance is re-checked, because a refund may have reduced it since the request. */
 const markPaid = async (adminId: string, id: string, reference: string) => {
   const before = await getRow(id);
+  await assertNoOpenDispute(prisma, before.providerId);
   await prisma.$transaction(async (tx) => {
     await lockProviderBalance(tx, before.providerId);
     const { payable } = await providerBalances(tx, before.providerId);
@@ -192,6 +209,7 @@ const autoPay = async (adminId: string, id: string) => {
   if (!PAYOUT_TRANSITIONS[before.status].includes("PAID")) {
     throw new AppError(`A payout that is ${before.status.toLowerCase()} cannot be auto-paid`, 409);
   }
+  await assertNoOpenDispute(prisma, before.providerId);
 
   const amountC = toCents(before.amount);
   const { payable: prePayable } = await providerBalances(prisma, before.providerId);

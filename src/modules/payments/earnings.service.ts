@@ -1,10 +1,14 @@
+import Stripe from "stripe";
 import { Prisma } from "../../generated/prisma/client.js";
 import type { LedgerKind } from "../../generated/prisma/enums.js";
+import { env } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
+import AppError from "../../errors/AppError.js";
 import { getPagination, paginationMeta } from "../../utils/pagination.js";
 import { getSetting } from "../platform/platform.service.js";
 import { scheduledRange } from "../orders/order.shared.js";
-import { num } from "./money.js";
+import { credit, debit, lockProviderBalance, postTransaction } from "./ledger.js";
+import { num, toCents } from "./money.js";
 import { availableToWithdraw } from "./payout.service.js";
 
 /**
@@ -86,4 +90,93 @@ const transactions = async (providerId: string, q: TransactionQuery) => {
   };
 };
 
-export const earningsService = { earnings, transactions };
+const payDue = async (providerId: string, input: { amount?: number; gateway?: "stripe" | "sandbox" }) => {
+  const [{ currency }, balance, provider] = await Promise.all([
+    getSetting("general"),
+    availableToWithdraw(prisma, providerId),
+    prisma.account.findUniqueOrThrow({ where: { id: providerId }, select: { email: true } }),
+  ]);
+  const owedC = Math.max(0, -balance.payable);
+  if (owedC <= 0) throw new AppError("You have no cash commission due to pay.", 409);
+
+  const requestedC = input.amount !== undefined ? toCents(input.amount) : owedC;
+  const payC = Math.min(requestedC, owedC);
+  if (payC <= 0) throw new AppError("Amount must be greater than zero.", 400);
+
+  const useSandbox = input.gateway === "sandbox" || (!env.payments.stripe.secretKey && env.nodeEnv !== "production");
+  if (useSandbox) {
+    if (env.nodeEnv === "production" && input.gateway === "sandbox") throw new AppError("Sandbox mode is not available in production.", 400);
+    const settled = await prisma.$transaction(async (tx) => {
+      await lockProviderBalance(tx, providerId);
+      const fresh = await availableToWithdraw(tx, providerId);
+      const freshOwedC = Math.max(0, -fresh.payable);
+      const finalC = Math.min(payC, freshOwedC);
+      if (finalC <= 0) throw new AppError("Your due balance is already settled.", 409);
+      await postTransaction(tx, {
+        kind: "CASH_SETTLEMENT",
+        currency,
+        lines: [
+          debit("GATEWAY_CLEARING", finalC, { description: "Provider cash due settled via Sandbox" }),
+          credit("PROVIDER_PAYABLE", finalC, { providerId, description: "Cash commission due paid (Sandbox)" }),
+        ],
+      });
+      return finalC;
+    });
+    return { mode: "settled" as const, amount: settled / 100, currency, url: null };
+  }
+
+  if (!env.payments.stripe.secretKey) throw new AppError("Online payment gateway is not configured to settle dues.", 503);
+  const stripe = new Stripe(env.payments.stripe.secretKey, { maxNetworkRetries: 2, timeout: 20_000 });
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    customer_email: provider.email,
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: currency.toLowerCase(),
+        unit_amount: payC,
+        product_data: { name: "Cash Commission Due Settlement", description: "ServiceHub platform cash commission settlement" },
+      },
+    }],
+    metadata: { type: "provider_due", providerId, amountCents: String(payC), currency },
+    success_url: `${env.appUrl}/provider/p_earnings?due_session={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${env.appUrl}/provider/p_earnings`,
+  });
+  if (!session.url) throw new AppError("Stripe returned no checkout URL.", 502);
+  return { mode: "redirect" as const, amount: payC / 100, currency, url: session.url };
+};
+
+const confirmPayDue = async (providerId: string, sessionId: string) => {
+  if (!env.payments.stripe.secretKey) throw new AppError("Stripe is not configured.", 503);
+  const stripe = new Stripe(env.payments.stripe.secretKey, { maxNetworkRetries: 2, timeout: 20_000 });
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  if (session.metadata?.type !== "provider_due" || session.metadata?.providerId !== providerId) {
+    throw new AppError("Invalid settlement session for this provider.", 403);
+  }
+  if (session.payment_status !== "paid" && session.payment_status !== "no_payment_required") {
+    throw new AppError("Payment has not been completed yet.", 409);
+  }
+  const paidC = session.amount_total ?? Number(session.metadata?.amountCents ?? 0);
+  if (paidC <= 0) throw new AppError("Invalid paid amount.", 400);
+  const currency = (session.currency ?? session.metadata?.currency ?? "USD").toUpperCase();
+
+  return prisma.$transaction(async (tx) => {
+    await lockProviderBalance(tx, providerId);
+    const existing = await tx.ledgerEntry.findFirst({
+      where: { providerId, kind: "CASH_SETTLEMENT", direction: "CREDIT", description: { contains: sessionId } },
+      select: { id: true },
+    });
+    if (existing) return { alreadySettled: true, amount: paidC / 100, currency };
+    await postTransaction(tx, {
+      kind: "CASH_SETTLEMENT",
+      currency,
+      lines: [
+        debit("GATEWAY_CLEARING", paidC, { description: `Provider cash due settled via Stripe (${sessionId})` }),
+        credit("PROVIDER_PAYABLE", paidC, { providerId, description: `Cash commission due paid via Stripe (${sessionId})` }),
+      ],
+    });
+    return { alreadySettled: false, amount: paidC / 100, currency };
+  });
+};
+
+export const earningsService = { earnings, transactions, payDue, confirmPayDue };

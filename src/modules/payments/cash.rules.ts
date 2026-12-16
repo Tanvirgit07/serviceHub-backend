@@ -11,9 +11,11 @@ export const CASH_NOT_AVAILABLE = "CASH_NOT_AVAILABLE";
 export const newCompletionCode = (): string => String(randomInt(0, 10_000)).padStart(4, "0");
 
 const PAID_LIKE = ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"];
-/** A cash order whose money has not been collected yet: this is where the code is shown to the customer and demanded from the provider. */
+/** A job where the 4-digit completion code is shown to the customer and required from the provider/staff to complete (unpaid Cash OR paid Online). */
 export const isCashCodeOrder = (o: { paymentMethod: string | null; paymentStatus: string; completionCode: string | null; status: string }): boolean =>
-  o.paymentMethod === "CASH" && !PAID_LIKE.includes(o.paymentStatus) && o.completionCode !== null && (o.status === "CONFIRMED" || o.status === "IN_PROGRESS");
+  o.completionCode !== null &&
+  (o.status === "CONFIRMED" || o.status === "IN_PROGRESS") &&
+  (o.paymentMethod === "CASH" ? !PAID_LIKE.includes(o.paymentStatus) : o.paymentStatus === "PAID");
 
 export const codesMatch = (given: string, expected: string): boolean => {
   const a = Buffer.from(given);

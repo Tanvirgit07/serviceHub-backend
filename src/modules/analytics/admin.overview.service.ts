@@ -6,14 +6,19 @@ import { bucketKeySql, buildPeriod, pctChange, RANGE_LABEL, round1, round2, type
 
 const n = (v: unknown) => Number(v ?? 0);
 
-/** Platform numbers for one window [from, to). Revenue = the commission + platform fee recognised on the orders. */
+/** Net factor (0..1) after refunds on an order: 1 when unrefunded, 0 when fully refunded, proportional on partial refunds. */
+const netFactorSql = (alias = "o") => Prisma.sql`CASE WHEN ${Prisma.raw(alias)}."paymentStatus" = 'REFUNDED' THEN 0 WHEN ${Prisma.raw(alias)}."total" > 0 THEN GREATEST(0, 1 - COALESCE((SELECT SUM(p."refundedAmount") FROM "Payment" p WHERE p."orderId" = ${Prisma.raw(alias)}."id"), 0) / ${Prisma.raw(alias)}."total") ELSE 1 END`;
+
+/** Platform numbers for one window [from, to). Revenue = the commission + platform fee recognised on the orders (net of refunds). */
 const windowStats = async (from: Date, to: Date) => {
+  const nf = netFactorSql("o");
   const [o, customers, providers, active] = await Promise.all([
     prisma.$queryRaw<{ orders: bigint; completed: bigint; cancelled: bigint; gmv: Prisma.Decimal | null; revenue: Prisma.Decimal | null; aov: Prisma.Decimal | null }[]>`
-      SELECT COUNT(*) AS orders, COUNT(*) FILTER (WHERE "status" = 'COMPLETED') AS completed, COUNT(*) FILTER (WHERE "status" = 'CANCELLED') AS cancelled,
-             SUM("total") FILTER (WHERE "status" <> 'CANCELLED') AS gmv, SUM(COALESCE("commissionAmount", 0) + "platformFee") FILTER (WHERE "commissionAmount" IS NOT NULL) AS revenue,
-             AVG("total") FILTER (WHERE "status" <> 'CANCELLED') AS aov
-      FROM "Order" WHERE "createdAt" >= ${from} AND "createdAt" < ${to}`,
+      SELECT COUNT(*) AS orders, COUNT(*) FILTER (WHERE o."status" = 'COMPLETED') AS completed, COUNT(*) FILTER (WHERE o."status" = 'CANCELLED') AS cancelled,
+             SUM(o."total" * (${nf})) FILTER (WHERE o."status" <> 'CANCELLED') AS gmv,
+             SUM((COALESCE(o."commissionAmount", 0) + o."platformFee") * (${nf})) FILTER (WHERE o."commissionAmount" IS NOT NULL) AS revenue,
+             AVG(o."total") FILTER (WHERE o."status" <> 'CANCELLED' AND o."paymentStatus" <> 'REFUNDED') AS aov
+      FROM "Order" o WHERE o."createdAt" >= ${from} AND o."createdAt" < ${to}`,
     prisma.account.count({ where: { role: "CUSTOMER", deletedAt: null, createdAt: { gte: from, lt: to } } }),
     prisma.account.count({ where: { role: "PROVIDER", deletedAt: null, createdAt: { gte: from, lt: to } } }),
     prisma.$queryRaw<{ c: bigint }[]>`SELECT COUNT(DISTINCT "providerId") AS c FROM "Order" WHERE "createdAt" >= ${from} AND "createdAt" < ${to} AND "status" <> 'CANCELLED'`,
@@ -61,17 +66,20 @@ const get = (range: Range, opts: { finance: boolean; modules: string[] | "all" }
   const p = await buildPeriod(range);
   const { currency } = await getSetting("general");
   const tz = p.timezone;
+  const nf = netFactorSql("o");
   const [cur, prev, ordersTrend, customersTrend, topProviders, topCategories, rating, attention, totals] = await Promise.all([
     windowStats(p.from, p.to), windowStats(p.prevFrom, p.prevTo),
     prisma.$queryRaw<{ k: string; orders: bigint; gmv: Prisma.Decimal | null; revenue: Prisma.Decimal | null }[]>`
-      SELECT ${bucketKeySql('"createdAt"', p.unit, tz)} AS k, COUNT(*) AS orders, SUM("total") FILTER (WHERE "status" <> 'CANCELLED') AS gmv, SUM(COALESCE("commissionAmount", 0) + "platformFee") FILTER (WHERE "commissionAmount" IS NOT NULL) AS revenue
-      FROM "Order" WHERE "createdAt" >= ${p.from} AND "createdAt" < ${p.to} GROUP BY 1`,
+      SELECT ${bucketKeySql('o."createdAt"', p.unit, tz)} AS k, COUNT(*) AS orders,
+             SUM(o."total" * (${nf})) FILTER (WHERE o."status" <> 'CANCELLED') AS gmv,
+             SUM((COALESCE(o."commissionAmount", 0) + o."platformFee") * (${nf})) FILTER (WHERE o."commissionAmount" IS NOT NULL) AS revenue
+      FROM "Order" o WHERE o."createdAt" >= ${p.from} AND o."createdAt" < ${p.to} GROUP BY 1`,
     prisma.$queryRaw<{ k: string; c: bigint }[]>`SELECT ${bucketKeySql('"createdAt"', p.unit, tz)} AS k, COUNT(*) AS c FROM "Account" WHERE "role" = 'CUSTOMER' AND "deletedAt" IS NULL AND "createdAt" >= ${p.from} AND "createdAt" < ${p.to} GROUP BY 1`,
     prisma.$queryRaw<{ id: string; name: string; orders: bigint; gmv: Prisma.Decimal | null }[]>`
-      SELECT a."id", COALESCE(b."businessName", a."name") AS name, COUNT(*) AS orders, SUM(o."total") AS gmv FROM "Order" o JOIN "Account" a ON a."id" = o."providerId" LEFT JOIN "BusinessProfile" b ON b."accountId" = a."id"
+      SELECT a."id", COALESCE(b."businessName", a."name") AS name, COUNT(*) AS orders, SUM(o."total" * (${nf})) AS gmv FROM "Order" o JOIN "Account" a ON a."id" = o."providerId" LEFT JOIN "BusinessProfile" b ON b."accountId" = a."id"
       WHERE o."createdAt" >= ${p.from} AND o."createdAt" < ${p.to} AND o."status" <> 'CANCELLED' GROUP BY a."id", b."businessName", a."name" ORDER BY gmv DESC NULLS LAST LIMIT 5`,
     prisma.$queryRaw<{ id: string | null; name: string | null; orders: bigint; gmv: Prisma.Decimal | null }[]>`
-      SELECT c."id", c."name", COUNT(*) AS orders, SUM(o."total") AS gmv FROM "Order" o JOIN "Service" s ON s."id" = o."serviceId" LEFT JOIN "Category" c ON c."id" = s."categoryId"
+      SELECT c."id", c."name", COUNT(*) AS orders, SUM(o."total" * (${nf})) AS gmv FROM "Order" o JOIN "Service" s ON s."id" = o."serviceId" LEFT JOIN "Category" c ON c."id" = s."categoryId"
       WHERE o."createdAt" >= ${p.from} AND o."createdAt" < ${p.to} AND o."status" <> 'CANCELLED' GROUP BY c."id", c."name" ORDER BY gmv DESC NULLS LAST LIMIT 6`,
     prisma.review.aggregate({ where: { status: "VISIBLE", deletedAt: null }, _avg: { rating: true }, _count: { _all: true } }),
     needsAttention(),

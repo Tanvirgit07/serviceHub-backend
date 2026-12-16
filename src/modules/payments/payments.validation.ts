@@ -35,7 +35,7 @@ export const pageQuery = z.object(pageParams).strict();
 
 /* ------------------------------------------------ admin ------------------------------------------------ */
 const note = (required_: boolean) => z.object({ params: idParam.shape.params, body: z.object({ note: required_ ? required(3, 1000, "note") : plain(1000).default("") }).strict().default({ note: "" }) });
-const approveRefund = note(false);
+const approveRefund = z.object({ params: idParam.shape.params, body: z.object({ note: plain(1000).default(""), amount: money.optional() }).strict().default({ note: "" }) });
 const rejectRefund = z.object({ params: idParam.shape.params, body: z.object({ note: required(3, 1000, "reason") }).strict() });
 const payoutDecision = note(false);
 const rejectPayout = rejectRefund;
@@ -82,9 +82,11 @@ const updateMethod = z.object({
     .refine((b) => Object.keys(b).length > 0, "Send at least one field to change"),
 });
 const requestPayout = z.object({ body: z.object({ amount: money, methodId: uuid }).strict() });
+const payDue = z.object({ body: z.object({ amount: money.optional(), gateway: z.enum(["stripe", "sandbox"]).optional() }).strict() });
+const confirmPayDue = z.object({ body: z.object({ sessionId: z.string().trim().min(5).max(200) }).strict() });
 export const transactionQuery = z.object({
   ...pageParams, kind: csv(KINDS).optional(), bucket: z.enum(["pending", "available"]).optional(), direction: z.enum(["CREDIT", "DEBIT"]).optional(),
   search: z.string().trim().max(100).optional(), ...rangeParams, sort: z.enum(["newest", "oldest"]).default("newest"),
 }).strict().refine(orderedRange, rangeMsg);
 
-export const paymentsValidation = { idParam, checkout, sandboxComplete, refundRequest, approveRefund, rejectRefund, payoutDecision, rejectPayout, markPaid, createRule, updateRule, createMethod, updateMethod, requestPayout };
+export const paymentsValidation = { idParam, checkout, sandboxComplete, refundRequest, approveRefund, rejectRefund, payoutDecision, rejectPayout, markPaid, createRule, updateRule, createMethod, updateMethod, requestPayout, payDue, confirmPayDue };

@@ -9,7 +9,7 @@ import { logger } from "../../utils/logger.js";
 import { scheduledRange } from "../orders/order.shared.js";
 import { getSetting } from "../platform/platform.service.js";
 import { getGateway } from "./gateway/gateway.js";
-import { num, toCents } from "./money.js";
+import { fromCents, num, toCents } from "./money.js";
 import { paymentInclude, toRefundDto } from "./payment.dto.js";
 import { applyRefund, createRefundRow, lockOrder, refundableCents } from "./settle.js";
 
@@ -33,11 +33,23 @@ const request = async (actor: { id: string; role: OrderActor }, orderId: string,
     await lockOrder(tx, order.id);
     const payment = await tx.payment.findFirst({ where: { orderId, status: { in: ["PAID", "PARTIALLY_REFUNDED"] } } });
     if (!payment) throw new AppError("Only a paid order can be refunded", 409);
+    if (payment.method === "CASH") throw new AppError("Cash payments cannot be refunded through the platform. Please resolve directly with the provider or contact support.", 409);
     const remaining = refundableCents(payment);
     const amountCents = input.amount === undefined ? remaining : toCents(input.amount);
     if (amountCents <= 0) throw new AppError("The refund amount must be greater than zero", 400);
     if (amountCents > remaining) throw new AppError(`You can ask for at most ${(remaining / 100).toFixed(2)} on this order`, 400);
-    if (await tx.refund.count({ where: { paymentId: payment.id, status: { in: ["REQUESTED", "APPROVED"] } } })) throw new AppError("A refund request for this order is already being reviewed", 409);
+    const existing = await tx.refund.findFirst({
+      where: { paymentId: payment.id, status: { in: ["REQUESTED", "APPROVED", "PROCESSED"] } },
+      select: { status: true },
+    });
+    if (existing) {
+      throw new AppError(
+        existing.status === "PROCESSED"
+          ? "A refund has already been processed for this order"
+          : "A refund request for this order is already being reviewed",
+        409,
+      );
+    }
     return createRefundRow(tx, payment, { amountCents, reason, byId: actor.id, byRole: actor.role });
   }).catch((e: unknown) => {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new AppError("A refund request for this order is already being reviewed", 409);
@@ -129,14 +141,29 @@ export type ApproveResult =
  * booked — the books never show money that did not move. A refund stuck in APPROVED (crash after the gateway call) is
  * finished by approving it again: the gateway call is idempotent on the refund id.
  */
-const approve = async (adminId: string, id: string, note: string): Promise<ApproveResult> => {
+const approve = async (adminId: string, id: string, note: string, amount?: number): Promise<ApproveResult> => {
   const row = await getRow(id);
   if (row.status !== "REQUESTED" && row.status !== "APPROVED") throw new AppError(`A refund that is ${row.status.toLowerCase()} cannot be approved`, 409);
   const { payment } = row;
-  if (!["PAID", "PARTIALLY_REFUNDED"].includes(payment.status) || toCents(row.amount) > refundableCents(payment)) throw new AppError("This payment can no longer be refunded by that amount", 409);
+  const remainingCents = refundableCents(payment);
+  const requestedCents = toCents(row.amount);
+  let approveCents = requestedCents;
+  if (row.status === "REQUESTED" && amount !== undefined) {
+    const nextCents = toCents(amount);
+    if (nextCents <= 0) throw new AppError("The refund amount must be greater than zero", 400);
+    if (nextCents > remainingCents) throw new AppError(`You can refund at most ${(remainingCents / 100).toFixed(2)} on this payment`, 400);
+    approveCents = nextCents;
+  }
+  if (!["PAID", "PARTIALLY_REFUNDED"].includes(payment.status) || approveCents > remainingCents) throw new AppError("This payment can no longer be refunded by that amount", 409);
 
   if (row.status === "REQUESTED") {
-    const claimed = await prisma.refund.updateMany({ where: { id, status: "REQUESTED" }, data: { status: "APPROVED", decidedById: adminId, decidedAt: new Date(), decisionNote: stripHtml(note).trim(), failureReason: null } });
+    const claimed = await prisma.refund.updateMany({
+      where: { id, status: "REQUESTED" },
+      data: {
+        status: "APPROVED", decidedById: adminId, decidedAt: new Date(), decisionNote: stripHtml(note).trim(), failureReason: null,
+        ...(approveCents !== requestedCents ? { amount: fromCents(approveCents) } : {}),
+      },
+    });
     if (claimed.count !== 1) throw new AppError("This refund was just decided by someone else. Refresh and check its status.", 409);
   }
 
@@ -144,7 +171,7 @@ const approve = async (adminId: string, id: string, note: string): Promise<Appro
   if (payment.method !== "CASH") {
     try {
       if (!payment.gatewayRef) throw new Error("The payment has no gateway reference");
-      gatewayRef = (await getGateway(payment.gateway).refund({ paymentId: payment.id, gatewayRef: payment.gatewayRef, amount: num(row.amount), currency: payment.currency, reason: stripHtml(row.reason).trim().slice(0, 200), idempotencyKey: row.id })).ref;
+      gatewayRef = (await getGateway(payment.gateway).refund({ paymentId: payment.id, gatewayRef: payment.gatewayRef, amount: approveCents / 100, currency: payment.currency, reason: stripHtml(row.reason).trim().slice(0, 200), idempotencyKey: row.id })).ref;
     } catch (e) {
       const message = e instanceof Error ? e.message : "The gateway refused the refund";
       logger.error("gateway refund failed", { refundId: id, error: message });
@@ -157,11 +184,11 @@ const approve = async (adminId: string, id: string, note: string): Promise<Appro
     await lockOrder(tx, row.orderId);
     const done = await tx.refund.updateMany({ where: { id, status: "APPROVED" }, data: { status: "PROCESSED", processedAt: new Date(), gatewayRef } });
     if (done.count !== 1) throw new AppError("This refund was just processed by someone else.", 409);
-    const transactionId = await applyRefund(tx, payment.id, id, toCents(row.amount));
+    const transactionId = await applyRefund(tx, payment.id, id, approveCents);
     await tx.refund.update({ where: { id }, data: { ledgerTransactionId: transactionId } });
   });
   await notifyRefundDecided(id, "PROCESSED");
-  return { ok: true, number: row.number, before: { status: row.status }, after: { status: "PROCESSED", amount: num(row.amount), gatewayRef }, refund: await get(id) };
+  return { ok: true, number: row.number, before: { status: row.status }, after: { status: "PROCESSED", amount: approveCents / 100, gatewayRef }, refund: await get(id) };
 };
 
 const reject = async (adminId: string, id: string, note: string) => {

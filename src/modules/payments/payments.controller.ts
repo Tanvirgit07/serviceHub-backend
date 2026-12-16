@@ -66,6 +66,8 @@ const sslcommerzReturn = catchAsync(async (req, res) => {
 
 /* ------------------------------------------------------ provider ------------------------------------------------------ */
 const earnings = catchAsync(async (req, res) => ok(res, "Earnings retrieved successfully", await earningsService.earnings(req.user.id)));
+const payDue = catchAsync(async (req, res) => ok(res, "Due settlement initiated", await earningsService.payDue(req.user.id, body(req))));
+const confirmPayDue = catchAsync(async (req, res) => ok(res, "Cash due settled successfully", await earningsService.confirmPayDue(req.user.id, body<{ sessionId: string }>(req).sessionId)));
 const transactions = catchAsync(async (req, res) => page(res, "Transactions retrieved successfully", await earningsService.transactions(req.user.id, parseQuery(transactionQuery, req.query))));
 const listMethods = catchAsync(async (req, res) => ok(res, "Payout methods retrieved successfully", await payoutMethodService.list(req.user.id)));
 const createMethod = catchAsync(async (req, res) => ok(res, "Payout method saved", await payoutMethodService.create(req.user.id, body(req)), 201));
@@ -84,7 +86,8 @@ const adminIntegrity = catchAsync(async (_req, res) => ok(res, "Ledger integrity
 const adminRefunds = catchAsync(async (req, res) => page(res, "Refunds retrieved successfully", await refundService.list(parseQuery(adminRefundQuery, req.query))));
 const adminRefund = catchAsync(async (req, res) => ok(res, "Refund retrieved successfully", await refundService.get(id(req))));
 const approveRefund = catchAsync(async (req, res) => {
-  const r = await refundService.approve(req.user.id, id(req), body<{ note: string }>(req).note);
+  const { note, amount } = body<{ note?: string; amount?: number }>(req);
+  const r = await refundService.approve(req.user.id, id(req), note ?? "", amount);
   if (!r.ok) {
     await auditFromRequest(req, { action: "refund.approve_failed", summary: "Refund approval failed at the gateway", entityType: "Refund", entityId: id(req), entityLabel: r.number, metadata: { reason: r.message } });
     throw new AppError(r.message, 502);
@@ -140,7 +143,7 @@ const stripeDashboardLink = catchAsync(async (req, res) => ok(res, "Stripe Expre
 
 export const paymentsController = {
   checkout, sandboxComplete, sslcommerzReturn, sslcommerzIpn, listMine, getMine, listMyRefunds, refundRequest, receipt, webhook,
-  earnings, transactions, listMethods, createMethod, updateMethod, deleteMethod, listMyPayouts, requestPayout,
+  earnings, payDue, confirmPayDue, transactions, listMethods, createMethod, updateMethod, deleteMethod, listMyPayouts, requestPayout,
   stripeConnectStatus, stripeConnectLink, stripeDashboardLink,
   adminPayments, adminPaymentsCsv, adminPayment, adminLedger, adminIntegrity, adminRefunds, adminRefund, approveRefund, rejectRefund,
   listRules, commissionReport, createRule, updateRule, deleteRule, adminPayouts, adminPayout,

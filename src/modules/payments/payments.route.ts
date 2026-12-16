@@ -48,6 +48,8 @@ myRefundsRouter.get("/", c.listMyRefunds);
 export const providerEarningsRouter = Router();
 providerEarningsRouter.use(authMiddleware, authorize("PROVIDER"));
 providerEarningsRouter.get("/", c.earnings);
+providerEarningsRouter.post("/pay-due", validateRequest(v.payDue), c.payDue);
+providerEarningsRouter.post("/pay-due/confirm", validateRequest(v.confirmPayDue), c.confirmPayDue);
 export const providerTransactionsRouter = Router();
 providerTransactionsRouter.use(authMiddleware, authorize("PROVIDER"));
 providerTransactionsRouter.get("/", c.transactions);
