@@ -34,6 +34,7 @@ import { adminPlansRouter, adminSubscriptionInvoicesRouter, adminSubscriptionsRo
 import { adminOverviewRouter, adminReportsRouter, providerAnalyticsRouter, providerCrmRouter, providerCustomersRouter } from "../modules/analytics/analytics.route.js";
 import { staffPortalRouter } from "../modules/staff_portal/staff_portal.route.js";
 import { adminJobsRouter, providerJobsRouter, publicJobsRouter } from "../modules/jobs/jobs.route.js";
+import { adminServiceRequestsRouter, myServiceRequestsRouter, providerServiceRequestsRouter } from "../modules/service_requests/serviceRequests.route.js";
 
 const router = Router();
 
@@ -79,6 +80,7 @@ router.use("/customer", customerRouter)
 router.use("/provider/business", providerBusinessRouter)
 router.use("/provider/staff", providerStaffRouter)
 router.use("/provider/jobs", providerJobsRouter)
+router.use("/provider/service-requests", providerServiceRequestsRouter)
 router.use("/staff", staffPortalRouter)
 router.use("/provider/categories", providerCategoriesRouter)
 router.use("/provider/category-requests", providerCategoryRequestsRouter)
@@ -113,10 +115,12 @@ router.use("/me/reviews", myReviewsRouter)
 router.use("/me/notifications", myNotificationsRouter)
 router.use("/me/tickets", myTicketsRouter)
 router.use("/me/disputes", myDisputesRouter)
+router.use("/me/service-requests", myServiceRequestsRouter)
 router.use("/me/stream", streamRouter)
 router.use("/conversations", conversationsRouter)
 router.use("/me", meRouter)
 router.use("/admin/customers", adminCustomersRouter)
+router.use("/admin/service-requests", adminServiceRequestsRouter)
 router.use("/admin/providers", adminProvidersRouter)
 router.use("/admin/staff", adminStaffRouter)
 router.use("/admin/roles", adminRolesRouter)

@@ -10,6 +10,7 @@ import { refundService } from "../payments/refund.service.js";
 import { refundableCents } from "../payments/settle.js";
 import { fromCents, toCents } from "../payments/money.js";
 import { notifyDisputeAdmins, notifyDisputeOpened, notifyDisputeParty, notifyDisputeResolved } from "./support.notify.js";
+import { publish, publishToRole } from "../notifications/realtime.js";
 import { cleanHtml, DISPUTE_PRIORITY, DISPUTE_REASON_LABEL, disputeSlaDue, hasText, isOverdue, preview } from "./support.shared.js";
 
 type Party = { id: string; role: "CUSTOMER" | "PROVIDER" };
@@ -99,6 +100,9 @@ const open = async (me: Party, orderId: string, input: { reason: keyof typeof DI
     throw e;
   }
   await notifyDisputeOpened(created, order.number);
+  publish(created.customerId, "dispute:updated", { disputeId: created.id });
+  publish(created.providerId, "dispute:updated", { disputeId: created.id });
+  publishToRole("ADMIN", "dispute:updated", { disputeId: created.id });
   return getForParty(me, created.id);
 };
 
@@ -134,6 +138,9 @@ const partyMessage = async (me: Party, ref: string, rawBody: string) => {
   await prisma.disputeMessage.create({ data: { disputeId: d.id, authorId: me.id, authorRole: me.role, authorName: actor, body } });
   await notifyDisputeParty(d, me.role, null, "New message in your dispute");
   await notifyDisputeAdmins(d, `${me.role === "CUSTOMER" ? "Customer" : "Provider"} added a message`);
+  publish(d.customerId, "dispute:updated", { disputeId: d.id });
+  publish(d.providerId, "dispute:updated", { disputeId: d.id });
+  publishToRole("ADMIN", "dispute:updated", { disputeId: d.id });
   return getForParty(me, d.id);
 };
 
@@ -240,7 +247,12 @@ const adminMessage = async (admin: { id: string; name: string }, ref: string, in
     await tx.disputeMessage.create({ data: { disputeId: d.id, authorId: admin.id, authorRole: "ADMIN", authorName: admin.name, body, toRole: input.to ?? null, isInternal: internal } });
     if (!internal && d.status === "OPEN") await tx.dispute.update({ where: { id: d.id }, data: { status: "UNDER_REVIEW", assigneeId: d.assigneeId ?? admin.id } });
   });
-  if (!internal) await notifyDisputeParty(d, "ADMIN", input.to ?? null, "Support replied in your dispute");
+  if (!internal) {
+    await notifyDisputeParty(d, "ADMIN", input.to ?? null, "Support replied in your dispute");
+    if (!input.to || input.to === "CUSTOMER") publish(d.customerId, "dispute:updated", { disputeId: d.id });
+    if (!input.to || input.to === "PROVIDER") publish(d.providerId, "dispute:updated", { disputeId: d.id });
+  }
+  publishToRole("ADMIN", "dispute:updated", { disputeId: d.id });
   return { number: d.number, internal, dispute: await adminGet(d.id) };
 };
 
@@ -304,6 +316,9 @@ const resolve = async (admin: { id: string; name: string }, ref: string, input: 
     await event(tx, d.id, "resolved", `Resolved: ${summary}`, admin.name);
   });
   await notifyDisputeResolved(d, summary);
+  publish(d.customerId, "dispute:updated", { disputeId: d.id });
+  publish(d.providerId, "dispute:updated", { disputeId: d.id });
+  publishToRole("ADMIN", "dispute:updated", { disputeId: d.id });
   return { number: d.number, before: { status: d.status }, after: { status: "RESOLVED" as const, resolution: input.resolution, refundedAmount: refundedCents / 100 }, dispute: await adminGet(d.id) };
 };
 

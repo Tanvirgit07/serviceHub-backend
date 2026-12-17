@@ -10,6 +10,7 @@ import { onOrderStatusChanged } from "../payments/settle.js";
 import { getSetting } from "../platform/platform.service.js";
 import { notifyOrderEvent } from "./order.notify.js";
 import { canTransition } from "./order.rules.js";
+import { publish, publishToRole } from "../notifications/realtime.js";
 
 export type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -163,7 +164,13 @@ export const applyTransition = async (order: Pick<Order, "id" | "status">, to: O
   return updated;
 };
 
-export const notifyAll = async (order: Order, events: OrderEvent[]) => { for (const e of events) await notifyOrderEvent(order, e); };
+export const notifyAll = async (order: Order, events: OrderEvent[]) => {
+  for (const e of events) await notifyOrderEvent(order, e);
+  const payload = { orderId: order.id, status: order.status };
+  publish(order.customerId, "order:updated", payload);
+  publish(order.providerId, "order:updated", payload);
+  publishToRole("ADMIN", "order:updated", payload);
+};
 
 /* ------------------------------------- includes & DTOs ------------------------------------- */
 const accountPick = { select: { id: true, name: true, email: true, phone: true } } as const;

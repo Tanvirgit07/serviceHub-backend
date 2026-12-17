@@ -1,0 +1,56 @@
+enum ServiceRequestStatus {
+  OPEN
+  ACCEPTED
+  CANCELLED
+  EXPIRED
+}
+
+enum ServiceOfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+model ServiceRequest {
+  id              String               @id @default(uuid())
+  number          String               @unique
+  customerId      String
+  title           String
+  categoryName    String?
+  description     String
+  area            String
+  addressId       String?
+  preferredDate   DateTime?
+  budget          Decimal?             @db.Decimal(12, 2)
+  urgency         String               @default("FLEXIBLE")
+  status          ServiceRequestStatus @default(OPEN)
+  acceptedOfferId String?
+  orderId         String?
+  expiresAt       DateTime
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  customer        Account              @relation("CustomerServiceRequests", fields: [customerId], references: [id], onDelete: Cascade)
+  offers          ServiceRequestOffer[]
+
+  @@index([status, expiresAt, createdAt])
+  @@index([customerId, status])
+}
+
+model ServiceRequestOffer {
+  id              String             @id @default(uuid())
+  requestId       String
+  providerId      String
+  price           Decimal            @db.Decimal(12, 2)
+  durationMinutes Int                @default(60)
+  estimatedDate   DateTime?
+  message         String
+  status          ServiceOfferStatus @default(PENDING)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  request         ServiceRequest     @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider        Account            @relation("ProviderServiceOffers", fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, providerId])
+  @@index([providerId, status])
+}

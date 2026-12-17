@@ -88,27 +88,7 @@ const checkout = async (customerId: string, input: { orderId: string; method: Pa
 /* ------------------------------------------------- customer reads ------------------------------------------------- */
 const listMine = (customerId: string, q: PaymentListQuery) => listPayments({ customerId }, q, false);
 
-/**
- * A webhook can be late or lost (tunnel down, redeploy…). When the customer looks at a still-PENDING online payment we ask
- * the gateway directly and apply the answer through the same path as a webhook. Never throws: the page just stays "verifying".
- */
-const reconcile = async (customerId: string, id: string) => {
-  try {
-    const p = await prisma.payment.findFirst({ where: { id, customerId, status: "PENDING" }, select: { id: true, gateway: true, gatewaySessionId: true } });
-    if (!p?.gatewaySessionId) return;
-    const gateway = findGateway(p.gateway); // the gateway THIS payment was started with
-    if (!gateway?.lookup) return;
-    const event = await gateway.lookup(p.gatewaySessionId);
-    if (!event) return;
-    const result = await applyGatewayEvent(gateway.name, event, { source: "lookup", type: event.type, sessionId: p.gatewaySessionId });
-    if (result.outcome === "processed") await notifyPaymentEvent(event.paymentId, event.type);
-  } catch (e) {
-    logger.warn("payment reconcile failed", { paymentId: id, error: e instanceof Error ? e.message : "unknown" });
-  }
-};
-
 const getMine = async (customerId: string, id: string) => {
-  await reconcile(customerId, id);
   const row = await prisma.payment.findFirst({ where: { id, customerId }, include: { ...paymentInclude, refunds: { orderBy: { createdAt: "desc" } } } });
   if (!row) throw new AppError("Payment not found", 404);
   return { ...toPaymentDto(row), refunds: row.refunds.map(toRefundDto) };

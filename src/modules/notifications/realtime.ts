@@ -9,7 +9,17 @@ export interface RealtimeHub {
   publish(userId: string, event: string, data: unknown): void;
 }
 
-export type RealtimeEvent = "notification" | "message" | "read" | "unread";
+export type RealtimeEvent =
+  | "notification"
+  | "message"
+  | "read"
+  | "unread"
+  | "order:updated"
+  | "service_request:created"
+  | "service_request:offer"
+  | "service_request:accepted"
+  | "dispute:updated"
+  | "ticket:updated";
 
 const MAX_CONNECTIONS_PER_USER = 5;
 const HEARTBEAT_MS = 25_000;
@@ -52,7 +62,12 @@ class MemorySseHub implements RealtimeHub {
 
 export const sseHub = new MemorySseHub();
 let hub: RealtimeHub = sseHub;
+let rolePub: ((role: "ADMIN" | "PROVIDER" | "CUSTOMER", event: string, data: unknown) => void) | null = null;
 export const setRealtimeHub = (h: RealtimeHub) => { hub = h; };
+export const setRolePublisher = (fn: (role: "ADMIN" | "PROVIDER" | "CUSTOMER", event: string, data: unknown) => void) => { rolePub = fn; };
 export const publish = (userId: string, event: RealtimeEvent, data: unknown) => {
   try { hub.publish(userId, event, data); } catch { /* realtime is best-effort: the database is the source of truth */ }
+};
+export const publishToRole = (role: "ADMIN" | "PROVIDER" | "CUSTOMER", event: RealtimeEvent, data: unknown) => {
+  try { rolePub?.(role, event, data); } catch { /* best-effort */ }
 };

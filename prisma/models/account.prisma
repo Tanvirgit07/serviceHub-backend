@@ -44,6 +44,8 @@ model Account {
   disputesAssigned   Dispute[]            @relation("DisputeAssignee")
   subscription       Subscription?        @relation("ProviderSubscription")
   staffProfile       StaffMember?         @relation("StaffAccount")
+  serviceRequests    ServiceRequest[]     @relation("CustomerServiceRequests")
+  serviceOffers      ServiceRequestOffer[] @relation("ProviderServiceOffers")
 
   @@index([role, status])
   @@index([adminRoleId])

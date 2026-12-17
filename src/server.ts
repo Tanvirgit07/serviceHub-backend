@@ -9,12 +9,14 @@ import { startOutboxWorker, stopOutboxWorker } from "./modules/notifications/out
 import { startSupportMaintenance, stopSupportMaintenance } from "./modules/support/support.jobs.js";
 import { startSubscriptionMaintenance, stopSubscriptionMaintenance } from "./modules/subscriptions/subscription.jobs.js";
 import { sseHub } from "./modules/notifications/realtime.js";
+import { closeSocketServer, initSocketServer } from "./modules/notifications/socket.js";
 
 
 
 // Part: 2
 await initMonitoring(); // optional Sentry (needs SENTRY_DSN)
 const server = app.listen(env.port);
+initSocketServer(server);
 server.once("listening", () => {
   logger.info("✅Server started", { port: env.port, environment: env.nodeEnv });
 });
@@ -47,6 +49,7 @@ const shutdown = (reason: string, exitCode = 0) => {
   stopOutboxWorker();
   stopSupportMaintenance();
   stopSubscriptionMaintenance();
+  closeSocketServer();
   sseHub.closeAll(); // open event streams would otherwise keep the server from closing
   server.close(async (error) => {
     try {
