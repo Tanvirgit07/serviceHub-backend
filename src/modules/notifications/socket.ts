@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from "node:http";
 import { Server, type Socket } from "socket.io";
+import { isAllowedOrigin } from "../../config/cors.js";
 import { env } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import type { Role } from "../../generated/prisma/enums.js";
@@ -15,7 +16,7 @@ const isOnline = (userId: string) => (onlineSockets.get(userId)?.size ?? 0) > 0;
 export function initSocketServer(httpServer: HttpServer): Server {
   io = new Server(httpServer, {
     cors: {
-      origin: env.corsOrigins,
+      origin: (origin, cb) => cb(null, isAllowedOrigin(origin)),
       credentials: true,
     },
     transports: ["websocket", "polling"],
