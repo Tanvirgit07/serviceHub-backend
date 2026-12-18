@@ -63,7 +63,11 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
 
   // CORS — comma-separated whitelist (website :3000 + admin dashboard :3001 by default).
   // CORS_ORIGIN (single value) is still read for backward compatibility.
-  const corsOrigins = (source.CORS_ORIGINS ?? source.CORS_ORIGIN ?? "http://localhost:3000,http://localhost:3001")
+  const corsOrigins = (
+    source.CORS_ORIGINS ??
+    source.CORS_ORIGIN ??
+    "http://localhost:3000,http://localhost:3001,https://servicehub-backend-3e41.onrender.com"
+  )
     .split(",")
     .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean);
