@@ -15,6 +15,7 @@ import { SEED_CATEGORIES } from "../src/modules/categories/categories.seed.js";
 import { seedDemoReviews } from "../src/modules/reviews/reviews.seed.js";
 import { seedDemoPayments } from "../src/modules/payments/payments.seed.js";
 import { seedDemoSubscriptions } from "../src/modules/subscriptions/subscriptions.seed.js";
+import { seedExpanded } from "./seed.expanded.js";
 import { ensureSystemRoles } from "../src/modules/admin_roles/systemRoles.js";
 import { hhmmOf, localParts, zonedToUtc, addDays } from "../src/utils/timezone.js";
 
@@ -201,6 +202,7 @@ const main = async () => {
 
   await seedDemoPayments();
   await seedDemoReviews();
+  await seedExpanded(demoPassword);
   await seedDemoSubscriptions();
 
   const [admins, customers, providers] = await Promise.all([
