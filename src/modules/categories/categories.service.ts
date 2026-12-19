@@ -61,8 +61,20 @@ const getRow = async (id: string) => {
 };
 
 /* --------------------------------- public --------------------------------- */
-const listPublic = async () =>
-  (await prisma.category.findMany({ where: { status: "ACTIVE" }, include: publicInclude, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] })).map(toCategoryDto);
+const listPublic = async () => {
+  const [cats, ratings] = await Promise.all([
+    prisma.category.findMany({ where: { status: "ACTIVE" }, include: publicInclude, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
+    prisma.service.groupBy({
+      by: ["categoryId"],
+      where: { deletedAt: null, status: "PUBLISHED", ratingCount: { gt: 0 }, categoryId: { not: null } },
+      _avg: { ratingAvg: true },
+    }),
+  ]);
+  const ratingMap = new Map<string, number>(
+    ratings.map((r) => [r.categoryId as string, Number(Number(r._avg.ratingAvg ?? 0).toFixed(1))])
+  );
+  return cats.map((c) => ({ ...toCategoryDto(c), avgRating: ratingMap.get(c.id) ?? 0 }));
+};
 
 const getPublic = async (slug: string) => {
   const c = await prisma.category.findFirst({ where: { slug, status: "ACTIVE" }, include: publicInclude });

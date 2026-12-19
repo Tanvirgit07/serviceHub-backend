@@ -2,6 +2,8 @@ import { env } from "../../config/env.js";
 import { enabledGateways } from "../payments/gateway/gateway.js";
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
+import { logger } from "../../utils/logger.js";
+import { enqueueEmail } from "../notifications/outbox.js";
 import { isSettingGroup, SETTING_DEFAULTS, SETTING_GROUPS, SETTING_SCHEMAS, type SettingGroup, type Settings } from "./settings.schema.js";
 
 /**
@@ -63,6 +65,7 @@ export const getPublicPlatform = async () => {
     supportEmail: s.general.supportEmail,
     currency: s.general.currency,
     language: s.general.language,
+    logoUrl: s.general.logoUrl ?? null,
     /** true ⇒ a PENDING (not yet accepted) order cannot be paid — the checkout page shows "pay after the provider accepts". */
     requireProviderAccept: s.booking.requireProviderAccept,
     /** which gateway serves the online methods ("sandbox" | "stripe" | "sslcommerz") — the checkout page words its hints accordingly */
@@ -77,4 +80,15 @@ export const getPublicPlatform = async () => {
 export const assertGroup = (group: string): SettingGroup => {
   if (!isSettingGroup(group)) throw new AppError(`Unknown settings group "${group}"`, 404);
   return group;
+};
+
+export const submitContactMessage = async (input: { name: string; email: string; subject: string; message: string }) => {
+  const general = await getSetting("general");
+  await enqueueEmail({
+    to: general.supportEmail,
+    subject: `[Contact] ${input.subject}`,
+    body: `Name: ${input.name}\nEmail: ${input.email}\nSubject: ${input.subject}\n\n${input.message}`,
+  });
+  logger.info("public contact message queued", { from: input.email, subject: input.subject });
+  return { queued: true };
 };

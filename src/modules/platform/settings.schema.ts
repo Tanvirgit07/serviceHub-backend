@@ -14,6 +14,7 @@ export const SETTING_SCHEMAS = {
     currency: z.enum(["USD", "BDT", "INR", "EUR", "GBP", "AED"]),
     timezone: z.enum(["Asia/Dhaka", "UTC", "Asia/Kolkata", "Europe/London"]),
     language: z.enum(["English", "Bangla"]),
+    logoUrl: z.string().trim().max(500).nullable().optional(),
   }).strict(),
   commission: z.object({
     defaultRate: z.number().min(0).max(50),
@@ -89,7 +90,7 @@ export const SETTING_GROUPS = Object.keys(SETTING_SCHEMAS) as SettingGroup[];
 export type Settings = { [G in SettingGroup]: z.infer<(typeof SETTING_SCHEMAS)[G]> };
 
 export const SETTING_DEFAULTS: Settings = {
-  general: { name: "ServiceHub", supportEmail: "support@servicehub.com", currency: "USD", timezone: "Asia/Dhaka", language: "English" },
+  general: { name: "ServiceHub", supportEmail: "ahmmedtanvir009@gmail.com", currency: "USD", timezone: "Asia/Dhaka", language: "English", logoUrl: null as string | null },
   commission: { defaultRate: 10, platformFee: 5, minPayout: 50, payoutSchedule: "weekly", taxRate: 0 },
   booking: { cancellationHours: 24, autoCompleteDays: 3, maxAdvanceDays: 30, requireProviderAccept: true, allowReschedule: true },
   payments: { card: true, bkash: true, nagad: true, cash: true },
