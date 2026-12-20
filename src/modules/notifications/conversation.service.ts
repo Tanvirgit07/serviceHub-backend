@@ -106,10 +106,54 @@ const messages = async (me: Actor, id: string, q: { before?: Date; limit?: numbe
   return { items: rows.slice(0, limit).reverse().map(toMessageDto), meta: { limit, hasMore } };
 };
 
-const send = async (me: Actor, id: string, rawBody: string) => {
+const RICH_PREFIX = "__RICH__:";
+
+const normalizeRichBody = (rawBody: string): { body: string; preview: string } => {
+  if (rawBody.startsWith(RICH_PREFIX)) {
+    try {
+      const parsed = JSON.parse(rawBody.slice(RICH_PREFIX.length)) as {
+        text?: string;
+        attachment?: { url?: string; name?: string; mimeType?: string; size?: number; kind?: "image" | "file" | "voice"; durationMs?: number };
+      };
+      const cleanText = parsed.text ? toPlainMessage(String(parsed.text)) : "";
+      const att = parsed.attachment;
+      if (att && typeof att.url === "string" && /^https?:\/\//i.test(att.url)) {
+        const kind = att.kind === "image" || att.kind === "voice" ? att.kind : "file";
+        const name = toPlainMessage(String(att.name || "Attachment")).slice(0, 120) || "Attachment";
+        const safePayload = JSON.stringify({
+          ...(cleanText ? { text: cleanText.slice(0, 1000) } : {}),
+          attachment: {
+            url: att.url.slice(0, 500),
+            name,
+            mimeType: typeof att.mimeType === "string" ? att.mimeType.slice(0, 80) : "application/octet-stream",
+            size: typeof att.size === "number" ? Math.max(0, Math.round(att.size)) : 0,
+            kind,
+            ...(typeof att.durationMs === "number" ? { durationMs: Math.max(0, Math.round(att.durationMs)) } : {}),
+          },
+        });
+        const body = `${RICH_PREFIX}${safePayload}`;
+        if (body.length > MAX_BODY) throw new AppError(`Messages can be at most ${MAX_BODY} characters`, 400);
+        const preview = cleanText
+          ? cleanText.slice(0, 140)
+          : kind === "image"
+            ? "📷 Photo"
+            : kind === "voice"
+              ? "🎤 Voice message"
+              : `📎 ${name}`;
+        return { body, preview };
+      }
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+    }
+  }
   const body = toPlainMessage(rawBody);
   if (!body) throw new AppError("Write a message first", 400);
   if (body.length > MAX_BODY) throw new AppError(`Messages can be at most ${MAX_BODY} characters`, 400);
+  return { body, preview: body.slice(0, 140) };
+};
+
+const send = async (me: Actor, id: string, rawBody: string) => {
+  const { body, preview } = normalizeRichBody(rawBody);
   const c = await participantOf(id, me);
   const mine = me.role === "CUSTOMER";
   const recipientId = mine ? c.providerId : c.customerId;
@@ -121,7 +165,7 @@ const send = async (me: Actor, id: string, rawBody: string) => {
     const m = await tx.message.create({ data: { conversationId: id, senderId: me.id, body } });
     await tx.conversation.update({
       where: { id },
-      data: { lastMessageAt: m.createdAt, lastMessagePreview: body.slice(0, 140), lastSenderId: me.id, ...(mine ? { providerUnread: { increment: 1 } } : { customerUnread: { increment: 1 } }) },
+      data: { lastMessageAt: m.createdAt, lastMessagePreview: preview.slice(0, 140), lastSenderId: me.id, ...(mine ? { providerUnread: { increment: 1 } } : { customerUnread: { increment: 1 } }) },
     });
     return m;
   });
@@ -134,7 +178,7 @@ const send = async (me: Actor, id: string, rawBody: string) => {
   if (recipientUnread === 0) {
     const senderName = mine ? c.customer.name : c.provider.businessProfile?.businessName ?? c.provider.name;
     await notify({
-      userId: recipientId, type: "MESSAGE", event: "message.received", title: `New message from ${senderName}`, body: body.slice(0, 140),
+      userId: recipientId, type: "MESSAGE", event: "message.received", title: `New message from ${senderName}`, body: preview.slice(0, 140),
       href: mine ? `/provider/p_messages?c=${id}` : `/account/messages?c=${id}`,
     });
   }

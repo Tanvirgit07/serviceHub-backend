@@ -5,6 +5,7 @@ import requirePermission from "../../middlewares/requirePermission.middleware.js
 import { createRateLimiter } from "../../middlewares/rateLimit.middleware.js";
 import validateRequest from "../../middlewares/validateRequest.js";
 import { env } from "../../config/env.js";
+import { chatMediaUpload } from "../../middlewares/upload.middleware.js";
 import { notificationsController as c } from "./notifications.controller.js";
 import { notificationsValidation as v } from "./notifications.validation.js";
 
@@ -29,6 +30,7 @@ export const conversationsRouter = Router();
 conversationsRouter.use(authMiddleware, authorize("CUSTOMER", "PROVIDER"));
 conversationsRouter.get("/", c.conversations);
 conversationsRouter.post("/", sendLimiter, validateRequest(v.startConversation), c.start);
+conversationsRouter.post("/upload", sendLimiter, chatMediaUpload.single("file"), c.uploadMedia);
 conversationsRouter.get("/:id", validateRequest(v.idParam), c.conversation);
 conversationsRouter.get("/:id/messages", validateRequest(v.idParam), c.messages);
 conversationsRouter.post("/:id/messages", sendLimiter, validateRequest(v.sendMessage), c.send);

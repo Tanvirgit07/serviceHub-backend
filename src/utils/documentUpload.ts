@@ -38,6 +38,32 @@ export const uploadDocument = (
     stream.end(file.buffer);
   });
 
+/** Uploads chat attachments or voice notes (image, PDF, audio) to Cloudinary. */
+export const uploadChatMedia = (
+  file: Express.Multer.File,
+  folder = "servicehub/chat",
+): Promise<UploadedDocument> =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder, resource_type: "auto" },
+      (error, result) => {
+        if (error || !result) {
+          reject(new AppError("Attachment upload failed", 502));
+          return;
+        }
+        resolve({
+          url: result.secure_url,
+          publicId: result.public_id,
+          format: result.format,
+          bytes: result.bytes,
+          originalName: file.originalname,
+        });
+      },
+    );
+    stream.on("error", () => reject(new AppError("Attachment upload failed", 502)));
+    stream.end(file.buffer);
+  });
+
 /** Removes a previously uploaded document (PDFs are stored as "image" or "raw" depending on Cloudinary). */
 export const deleteDocument = async (publicId: string): Promise<void> => {
   for (const resource_type of ["image", "raw"] as const) {

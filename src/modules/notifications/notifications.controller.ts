@@ -1,5 +1,8 @@
 import type { Request } from "express";
+import AppError from "../../errors/AppError.js";
 import { auditFromRequest } from "../../utils/audit.js";
+import { assertUploadConfigured } from "../../utils/cloudinaryGuard.js";
+import { uploadChatMedia } from "../../utils/documentUpload.js";
 import catchAsync from "../../utils/catchAsync.js";
 import { parseQuery } from "../../utils/parseQuery.js";
 import sendResponse from "../../utils/sendResponse.js";
@@ -31,6 +34,17 @@ const start = catchAsync(async (req, res) => ok(res, "Conversation ready", await
 const messages = catchAsync(async (req, res) => page(res, "Messages retrieved successfully", await conversationService.messages(me(req), id(req), parseQuery(messagesQuery, req.query))));
 const send = catchAsync(async (req, res) => ok(res, "Message sent", await conversationService.send(me(req), id(req), req.body.body), 201));
 const markRead = catchAsync(async (req, res) => ok(res, "Conversation marked as read", await conversationService.markRead(me(req), id(req))));
+const uploadMedia = catchAsync(async (req, res) => {
+  if (!req.file) throw new AppError("Select a file or voice note to upload", 400);
+  assertUploadConfigured("Chat attachments");
+  const uploaded = await uploadChatMedia(req.file);
+  ok(res, "Attachment uploaded", {
+    url: uploaded.url,
+    name: uploaded.originalName,
+    mimeType: req.file.mimetype.split(";")[0]!.trim().toLowerCase(),
+    size: uploaded.bytes,
+  }, 201);
+});
 
 /* admin */
 const broadcast = catchAsync(async (req, res) => {
@@ -41,4 +55,4 @@ const broadcast = catchAsync(async (req, res) => {
 });
 const broadcasts = catchAsync(async (req, res) => page(res, "Announcements retrieved successfully", await broadcastService.history(parseQuery(pageQuery, req.query))));
 
-export const notificationsController = { list, unread, readOne, readAll, removeOne, stream, conversations, conversation, start, messages, send, markRead, broadcast, broadcasts };
+export const notificationsController = { list, unread, readOne, readAll, removeOne, stream, conversations, conversation, start, messages, send, markRead, uploadMedia, broadcast, broadcasts };
