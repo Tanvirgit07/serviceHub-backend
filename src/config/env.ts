@@ -153,9 +153,11 @@ export const parseEnv = (source: NodeJS.ProcessEnv) => {
   };
   if (smtp.host && !smtp.from) throw new Error("MAIL_FROM is required when SMTP_HOST is set (e.g. \"ServiceHub <no-reply@yourdomain.com>\")");
   if (Boolean(smtp.user) !== Boolean(smtp.pass)) throw new Error("Set both SMTP_USER and SMTP_PASS, or neither");
+  const resendApiKey = source.RESEND_API_KEY?.trim() || "";
   const notifications = {
     smtp,
-    emailEnabled: Boolean(smtp.host),
+    resendApiKey,
+    emailEnabled: Boolean(smtp.host || resendApiKey),
     outboxIntervalMs: toPositiveInt(source.OUTBOX_INTERVAL_MS, 15_000, "OUTBOX_INTERVAL_MS"),
     outboxMaxAttempts: toPositiveInt(source.OUTBOX_MAX_ATTEMPTS, 5, "OUTBOX_MAX_ATTEMPTS"),
   };

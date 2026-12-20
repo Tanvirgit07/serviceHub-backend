@@ -3,7 +3,7 @@ import { env } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { logger } from "../../utils/logger.js";
 
-const { smtp, emailEnabled, outboxMaxAttempts } = env.notifications;
+const { smtp, resendApiKey, emailEnabled, outboxMaxAttempts } = env.notifications;
 
 /* ----------------------------------------------- queue ----------------------------------------------- */
 export const enqueueEmail = (o: { userId?: string | null; to: string; subject: string; body: string }) =>
@@ -15,7 +15,28 @@ export interface Sender { send(row: { to: string; subject: string; body: string 
 let mailer: Transporter | null = null;
 const emailSender: Sender = {
   async send({ to, subject, body }) {
-    mailer ??= nodemailer.createTransport({ host: smtp.host, port: smtp.port, secure: smtp.secure, auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined });
+    if (resendApiKey) {
+      const from = smtp.from || "ServiceHub <onboarding@resend.dev>";
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${resendApiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from, to: [to], subject, text: body }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(err?.message || `Resend HTTP ${res.status}`);
+      }
+      return;
+    }
+    mailer ??= nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
     await mailer.sendMail({ from: smtp.from, to, subject, text: body });
   },
 };
