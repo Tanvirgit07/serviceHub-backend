@@ -1,6 +1,7 @@
 import { prisma } from "../../config/prisma.js";
 import AppError from "../../errors/AppError.js";
 import { normalizeRichBody } from "./conversation.service.js";
+import { unreadMessages } from "./notification.service.js";
 import { publish } from "./realtime.js";
 
 const toTeamMessageDto = (m: {
@@ -157,6 +158,7 @@ const providerSend = async (providerAccountId: string, staffMemberId: string, ra
   if (staff.accountId) {
     publish(staff.accountId, "team:message", dto);
     publish(staff.accountId, "team:unread", { teamMessages: updated.staffUnread });
+    publish(staff.accountId, "unread", { messages: await unreadMessages(staff.accountId) });
   }
   return dto;
 };
@@ -177,6 +179,7 @@ const providerMarkRead = async (providerAccountId: string, staffMemberId: string
 
   const totalUnread = await providerTotalUnread(business.id);
   publish(providerAccountId, "team:unread", { teamMessages: totalUnread });
+  publish(providerAccountId, "unread", { messages: await unreadMessages(providerAccountId) });
   if (staff.accountId) {
     publish(staff.accountId, "team:read", { conversationId: conversation.id, staffMemberId: staff.id, readAt: now });
   }
@@ -258,6 +261,7 @@ const staffSend = async (staffAccountId: string, rawBody: string) => {
   publish(staffAccountId, "team:message", dto);
   publish(staff.business.accountId, "team:message", dto);
   publish(staff.business.accountId, "team:unread", { teamMessages: totalProviderUnread });
+  publish(staff.business.accountId, "unread", { messages: await unreadMessages(staff.business.accountId) });
   return dto;
 };
 
@@ -281,6 +285,7 @@ const staffMarkRead = async (staffAccountId: string) => {
   ]);
 
   publish(staffAccountId, "team:unread", { teamMessages: 0 });
+  publish(staffAccountId, "unread", { messages: await unreadMessages(staffAccountId) });
   publish(staff.business.accountId, "team:read", {
     conversationId: conv.id,
     staffMemberId: staff.id,

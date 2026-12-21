@@ -6,11 +6,18 @@ import { toNotificationDto, unreadCount } from "./notify.js";
 import { publish } from "./realtime.js";
 
 export const unreadMessages = async (userId: string): Promise<number> => {
-  const [asCustomer, asProvider] = await Promise.all([
+  const [asCustomer, asProvider, asTeamProvider, asTeamStaff] = await Promise.all([
     prisma.conversation.aggregate({ where: { customerId: userId }, _sum: { customerUnread: true } }),
     prisma.conversation.aggregate({ where: { providerId: userId }, _sum: { providerUnread: true } }),
+    prisma.teamConversation.aggregate({ where: { business: { accountId: userId } }, _sum: { providerUnread: true } }),
+    prisma.teamConversation.aggregate({ where: { staffMember: { accountId: userId } }, _sum: { staffUnread: true } }),
   ]);
-  return (asCustomer._sum.customerUnread ?? 0) + (asProvider._sum.providerUnread ?? 0);
+  return (
+    (asCustomer._sum.customerUnread ?? 0) +
+    (asProvider._sum.providerUnread ?? 0) +
+    (asTeamProvider._sum.providerUnread ?? 0) +
+    (asTeamStaff._sum.staffUnread ?? 0)
+  );
 };
 
 const unreadSummary = async (userId: string) => ({ notifications: await unreadCount(userId), messages: await unreadMessages(userId) });
