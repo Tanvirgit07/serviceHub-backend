@@ -108,7 +108,7 @@ const messages = async (me: Actor, id: string, q: { before?: Date; limit?: numbe
 
 const RICH_PREFIX = "__RICH__:";
 
-const normalizeRichBody = (rawBody: string): { body: string; preview: string } => {
+export const normalizeRichBody = (rawBody: string): { body: string; preview: string } => {
   if (rawBody.startsWith(RICH_PREFIX)) {
     try {
       const parsed = JSON.parse(rawBody.slice(RICH_PREFIX.length)) as {

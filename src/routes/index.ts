@@ -26,6 +26,7 @@ import {
 import { adminReviewsRouter, myReviewsRouter, orderReviewRouter, providerPublicReviewsRouter, providerReviewsRouter, reviewsRouter, serviceReviewsRouter } from "../modules/reviews/reviews.route.js";
 
 import { adminNotificationsRouter, conversationsRouter, myNotificationsRouter, streamRouter } from "../modules/notifications/notifications.route.js";
+import { providerTeamChatRouter, staffTeamChatRouter, teamChatUploadRouter } from "../modules/notifications/teamChat.route.js";
 
 import { adminCannedRouter, adminDisputesRouter, adminTicketsRouter, disputesRouter, myDisputesRouter, myTicketsRouter, orderDisputeRouter, ticketsRouter } from "../modules/support/support.route.js";
 
@@ -79,8 +80,10 @@ router.use("/customer", customerRouter)
 // Phase 3 — must come before the legacy /provider/:id route
 router.use("/provider/business", providerBusinessRouter)
 router.use("/provider/staff", providerStaffRouter)
+router.use("/provider/team-chat", providerTeamChatRouter)
 router.use("/provider/jobs", providerJobsRouter)
 router.use("/provider/service-requests", providerServiceRequestsRouter)
+router.use("/staff/team-chat", staffTeamChatRouter)
 router.use("/staff", staffPortalRouter)
 router.use("/provider/categories", providerCategoriesRouter)
 router.use("/provider/category-requests", providerCategoryRequestsRouter)
@@ -118,6 +121,7 @@ router.use("/me/disputes", myDisputesRouter)
 router.use("/me/service-requests", myServiceRequestsRouter)
 router.use("/me/stream", streamRouter)
 router.use("/conversations", conversationsRouter)
+router.use("/team-chat/upload", teamChatUploadRouter)
 router.use("/me", meRouter)
 router.use("/admin/customers", adminCustomersRouter)
 router.use("/admin/service-requests", adminServiceRequestsRouter)

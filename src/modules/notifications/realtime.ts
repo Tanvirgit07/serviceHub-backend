@@ -19,7 +19,10 @@ export type RealtimeEvent =
   | "service_request:offer"
   | "service_request:accepted"
   | "dispute:updated"
-  | "ticket:updated";
+  | "ticket:updated"
+  | "team:message"
+  | "team:read"
+  | "team:unread";
 
 const MAX_CONNECTIONS_PER_USER = 5;
 const HEARTBEAT_MS = 25_000;

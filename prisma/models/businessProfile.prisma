@@ -50,6 +50,7 @@ model BusinessProfile {
   ledgerEntries      StaffLedgerEntry[]
   settings           BusinessSettings?
   reviews            Review[]
+  teamConversations  TeamConversation[]
 
   @@index([status, createAt])
   @@index([categoryId])
@@ -159,6 +160,7 @@ model StaffMember {
   orders           Order[]
   orderAssignments OrderStaffAssignment[]
   ledgerEntries    StaffLedgerEntry[]
+  teamConversation TeamConversation?
 
   @@index([businessId, status])
   @@index([email])
